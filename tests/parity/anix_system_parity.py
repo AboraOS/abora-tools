@@ -13,19 +13,21 @@ package, a network failure).
 Then 1 to 4 random commands run against two copies of it: show, status,
 version, wallpapers, generations, config, save, init, apply, test, boot,
 diff, switch, rollback, the package commands, help, learn, docs,
-quickstart, service (fake systemctl, made-up unit names) and history/undo
-(fake abora-abt).
+quickstart, service (fake systemctl, made-up unit names), history/undo
+(fake abora-abt), nixos (an Abora flake, a stable-release file, a failing
+or working `nix flake update`) and doctor.
 
 After every command both must agree on the exit code, stdout and stderr
 (sandbox paths and random temp names replaced by placeholders). At the end
 they must have called the fake programs in the same way, and left the same
 anix.nix, settings file and snapshot history.
 
-Not tested here: `gc` and `profiles`. The Shell anix puts the system folders
+Not tested here: `gc`, `profiles`, and `doctor` when there is a flake.nix. The Shell anix puts the system folders
 (/usr/bin and so on) before the PATH it is given, so for commands it runs as
 the user (not through ANIX_ROOT_PATH) it would find the machine's real Nix
 instead of the fakes: `gc user` would really collect garbage, and `profiles`
-would run a real `nix eval`. anix.test.sh covers `profiles` with its own fakes.
+would run a real `nix eval` (and doctor a real `nix flake show`). anix.test.sh
+covers `profiles` with its own fakes.
 
 Usage: anix_system_parity.py <rust anix> <scripts/core/anix.sh> [cases] [seed]
 Needs bash and git on PATH.
@@ -118,7 +120,12 @@ SECRET_LINES = ["  # password = \"hunter2\";", "  services.x.apiKey = 1;", "  to
 
 def random_command(rng: random.Random) -> list[str]:
     profiles = ["abora", "gaming", "minimal", "bad name", "--now", ""]
-    choice = rng.randrange(23)
+    choice = rng.randrange(26)
+    if choice in (23, 24):
+        return ["nixos" if rng.random() < 0.8 else "release"] + rng.choice(
+            [[], ["status"], ["stable"], ["unstable"], ["stable"], ["unstable"], ["help"], ["bogus"]])
+    if choice == 25:
+        return ["doctor"] + rng.choice([[], ["--fix"], ["--repair"], ["--bad"]])
     if choice == 19:
         return [rng.choice(["help", "--help", "-h", "learn", "commands", "docs", "doc"])]
     if choice == 20:
@@ -217,7 +224,18 @@ def make_sandbox(root: Path, rng: random.Random) -> None:
     if rng.random() < 0.5:
         desktop = rng.choice(["gnome", "plasma"])
         (etc / "abora-local.nix").write_text(f'{{ ... }}:\n{{\n  abora.desktop = "{desktop}";\n}}\n')
-    if rng.random() < 0.5:
+    if rng.random() < 0.3:
+        branch = rng.choice(["nixos-25.11", "nixos-unstable", "nixos-25.05", "main", ""])
+        description = "Abora installed system" if rng.random() < 0.85 else "My own flake"
+        (etc / "flake.nix").write_text(
+            "{\n"
+            f'  description = "{description}";\n'
+            f'  inputs.nixpkgs.url = "github:NixOS/nixpkgs/{branch}"; # Abora pins this\n'
+            "  outputs = { self, nixpkgs }: { };\n}\n")
+        if rng.random() < 0.5:
+            (etc / "abora").mkdir()
+            (etc / "abora/nixos-release").write_text(branch + "\n")
+    elif rng.random() < 0.5:
         names = rng.sample(["abora", "gaming", "minimal", "work"], rng.randint(1, 3))
         body = "\n".join(f"    {n} = nixpkgs.lib.nixosSystem {{ }};" for n in names)
         (etc / "flake.nix").write_text("{\n  outputs = { nixpkgs, ... }: {\n" + body + "\n  };\n}\n")
@@ -256,6 +274,8 @@ def make_sandbox(root: Path, rng: random.Random) -> None:
         (fake / "rebuild-fails" if rng.random() < 0.5 else fake / f"rebuild-fails-{rng.choice(['switch', 'dry-build', 'test'])}").write_text("")
         (fake / "rebuild-error").write_text(rng.choice(NIX_ERRORS))
         (fake / "rebuild-code").write_text(str(rng.choice([1, 2, 100])))
+    if rng.random() < 0.8:
+        (root / "nixos-stable").write_text(rng.choice(["nixos-25.11\n", " nixos-25.05 ", "nixos-unstable", "25.11"]))
     profile_list = rng.choice(PROFILE_LISTS)
     if profile_list is not None:
         (fake / "profile.json").write_text(profile_list if isinstance(profile_list, str) else json.dumps(profile_list))
@@ -286,6 +306,9 @@ def sandbox_env(root: Path, shell_anix: str, assume_yes: bool, abora_tools_bin: 
         "ANIX_CURRENT_SYSTEM": str(root / "current-system"),
         "ANIX_NIX_BIN": str(root / "bin/nix"),
         "ANIX_ABORA_BACKEND": str(root / "no-backend"),
+        "ANIX_NIXOS_STABLE_FILE": str(root / "nixos-stable"),
+        # The layer doctor; without this, Abora's own doctor (abora.sh) takes over.
+        "ANIX_DOCTOR_LAYER_ONLY": "1",
         "ABORA_ANIX_SHELL": shell_anix,
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_CONFIG_NOSYSTEM": "1",
@@ -310,7 +333,8 @@ def run(program: list[str], args: list[str], env: dict[str, str], root: Path) ->
 
 def final_state(root: Path) -> dict[str, str]:
     state = {}
-    for name in ["etc/anix.nix", "etc/.anix/config", "fake/calls"]:
+    for name in ["etc/anix.nix", "etc/.anix/config", "fake/calls", "etc/flake.nix", "etc/flake.lock",
+                 "etc/abora/nixos-release"]:
         path = root / name
         state[name] = normalize(path.read_text(), root) if path.exists() else "<missing>"
     log = subprocess.run(["git", "-C", str(root / "etc"), "log", "--format=%s|%an|%ae"],
@@ -346,6 +370,9 @@ def main() -> int:
                 shutil.copytree(base, sides[side], symlinks=True)
             assume_yes = rng.random() < 0.6
             commands = [random_command(rng) for _ in range(rng.randint(1, 4))]
+            if (base / "etc/flake.nix").exists():
+                # doctor would run the machine's real `nix flake show` on it (see above).
+                commands = [["show"] if c[0] == "doctor" else c for c in commands]
 
             problems = []
             for args in commands:

@@ -7,7 +7,7 @@ of versions.
 
 | Crate | Command | What it does | Status |
 |---|---|---|---|
-| `anix` | `anix` | anix for Abora 5. Ported: `show`, `status`, `version`, `wallpapers`, `profiles`, `generations`, `init`, `edit`, `set`, `enable`, `disable`, every `package` command, `apply`, `test`, `boot`, `diff`, `switch`, `rollback`, `save`, `config`, `gc`, `help`, `learn`, `quickstart`, `docs`, `service`, `history`, `undo`. Same checks, prompts and output; `anix.nix` edits go through `anix-edit`. The rest (`doctor`, `nixos`, the terminal GUI, plans and language adapters) is handed to the Shell `anix` named by `ABORA_ANIX_SHELL` | In progress; identical to the Shell `anix` on thousands of random commands, and passes its test suites |
+| `anix` | `anix` | anix for Abora 5. Ported: `show`, `status`, `version`, `wallpapers`, `profiles`, `generations`, `init`, `edit`, `set`, `enable`, `disable`, every `package` command, `apply`, `test`, `boot`, `diff`, `switch`, `rollback`, `save`, `config`, `gc`, `help`, `learn`, `quickstart`, `docs`, `service`, `history`, `undo`, `nixos`, `doctor`. Same checks, prompts and output; `anix.nix` edits go through `anix-edit`. The rest (the terminal GUI, plans and language adapters) is handed to the Shell `anix` named by `ABORA_ANIX_SHELL` | In progress; identical to the Shell `anix` on thousands of random commands, and passes its test suites |
 | `abt` | `abora-abt` | ABT, the Abora Transaction engine: every system change runs as PLAN → VALIDATE → SNAPSHOT → APPLY → VERIFY, and rolls back on failure | Ported from Python; passes the same tests, same output |
 | `anix-edit` | `abora-anix-edit` | Edits `anix.nix` by reading it the way Nix does, instead of with `sed`: adds and removes packages, reads and writes settings (any text is escaped for Nix) | New; replaces the sed edits in `anix package` and `anix set` |
 | `abora-core` | (library) | Code shared by every tool. Today it's the terminal UI | New |
@@ -81,8 +81,9 @@ A second comparison covers the commands that rebuild, snapshot and show the
 system (`apply`, `test`, `boot`, `diff`, `switch`, `rollback`, `save`, `status`,
 the package commands...). It uses fake `nixos-rebuild`, `nix` and `nix-env`
 programs that record how they're called and fail like Nix does, and a real Git
-snapshot repo. It leaves out `gc` and `profiles`: the Shell `anix` puts `/usr/bin`
-before the PATH it is given, so for those it would reach the machine's real Nix.
+snapshot repo. It leaves out `gc`, `profiles`, and `doctor` with a `flake.nix`: the Shell
+`anix` puts `/usr/bin` before the PATH it is given, so for those it would reach
+the machine's real Nix.
 
 And the Shell `anix`'s own test suites (`anix.test.sh`, `abora.test.sh`) run
 against the Rust one, through a `scripts/anix.sh` that starts the Rust binary.

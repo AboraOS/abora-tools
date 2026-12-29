@@ -211,8 +211,10 @@ fn show_package_changes(config: &Config, target: &str) {
     system::run(&mut as_root("rm", &remove));
 }
 
-/// The checks before an apply. False stops the apply.
-fn preflight(config: &Config) -> bool {
+/// The checks before an apply. False stops the apply. When the desktop
+/// differs from the installed one, `ask` decides whether to ask about it or
+/// just fail (anix doctor).
+pub fn preflight(config: &Config, ask: bool) -> bool {
     let Ok(text) = fs::read_to_string(&config.anix_file) else {
         return true;
     };
@@ -262,6 +264,9 @@ fn preflight(config: &Config) -> bool {
                 ui::dim_line(&format!(
                     "This can download a large DE and make {desktop} the next desktop."
                 ));
+                if !ask {
+                    return false;
+                }
                 if !confirm("Apply this desktop change?", false) {
                     ui::warning("Apply cancelled.");
                     ui::blank();
@@ -303,7 +308,7 @@ pub fn apply(config: &Config) {
         "ANIX Apply",
         &format!("Rebuilding with {}", config.anix_file_text()),
     );
-    if !preflight(config) {
+    if !preflight(config, true) {
         ui::error("Fix the ANIX config before applying.");
         ui::blank();
         exit(1);

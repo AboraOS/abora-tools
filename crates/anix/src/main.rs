@@ -4,16 +4,18 @@
 //! profiles, generations, init, edit, set, enable, disable, package (add,
 //! remove, install, uninstall, list, search, upgrade, try, keep), apply,
 //! test, boot, diff, switch, rollback, save, config, gc, help, learn,
-//! quickstart, docs, service, history, undo.
+//! quickstart, docs, service, history, undo, nixos, doctor.
 //!
-//! Every other command is handed to the Shell anix named by ABORA_ANIX_SHELL,
-//! so the rest can move over one command at a time.
+//! Still handed to the Shell anix named by ABORA_ANIX_SHELL: the terminal GUI
+//! (--gui) and plans and language adapters (run, language, validate-plan,
+//! apply-plan, diff-plan), plus Abora OS's own commands, which go on to abora.sh.
 
 #![forbid(unsafe_code)]
 
 mod checks;
 mod commands;
 mod config;
+mod doctor;
 mod git;
 mod help;
 mod info;
@@ -147,6 +149,8 @@ fn main() {
         "service" => info::service(rest),
         "history" | "transactions" => info::abt("list", rest),
         "undo" => info::abt("undo", rest),
+        "nixos" | "release" => doctor::nixos(&config, rest),
+        "doctor" => doctor::doctor(&config, rest, || hand_to_shell(&args)),
         "grab" => {
             ui::warning("grab is its own command now, not part of anix: grab <app>");
             exit(1);
