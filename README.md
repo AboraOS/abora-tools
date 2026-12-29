@@ -7,7 +7,7 @@ of versions.
 
 | Crate | Command | What it does | Status |
 |---|---|---|---|
-| `anix` | `anix` | anix for Abora 5. Ported: `show`, `status`, `version`, `wallpapers`, `profiles`, `generations`, `init`, `edit`, `set`, `enable`, `disable`, every `package` command, `apply`, `test`, `boot`, `diff`, `switch`, `rollback`, `save`, `config`, `gc`, `help`, `learn`, `quickstart`, `docs`, `service`, `history`, `undo`, `nixos`, `doctor`. Same checks, prompts and output; `anix.nix` edits go through `anix-edit`. The rest (the terminal GUI, plans and language adapters) is handed to the Shell `anix` named by `ABORA_ANIX_SHELL` | In progress; identical to the Shell `anix` on thousands of random commands, and passes its test suites |
+| `anix` | `anix` | anix for Abora 5. Ported: `show`, `status`, `version`, `wallpapers`, `profiles`, `generations`, `init`, `edit`, `set`, `enable`, `disable`, every `package` command, `apply`, `test`, `boot`, `diff`, `switch`, `rollback`, `save`, `config`, `gc`, `help`, `learn`, `quickstart`, `docs`, `service`, `history`, `undo`, `nixos`, `doctor`, and plans and languages (`run`, `apply-plan`, `validate-plan`, `diff-plan`, `language`). Same checks, prompts and output; `anix.nix` edits go through `anix-edit`. The rest (the terminal GUI) is handed to the Shell `anix` named by `ABORA_ANIX_SHELL` | In progress; identical to the Shell `anix` on thousands of random commands, and passes its test suites |
 | `abt` | `abora-abt` | ABT, the Abora Transaction engine: every system change runs as PLAN → VALIDATE → SNAPSHOT → APPLY → VERIFY, and rolls back on failure | Ported from Python; passes the same tests, same output |
 | `anix-edit` | `abora-anix-edit` | Edits `anix.nix` by reading it the way Nix does, instead of with `sed`: adds and removes packages, reads and writes settings (any text is escaped for Nix) | New; replaces the sed edits in `anix package` and `anix set` |
 | `abora-core` | (library) | Code shared by every tool. Today it's the terminal UI | New |
@@ -103,7 +103,9 @@ anything, so a refused command leaves `anix.nix` exactly as it was (the Shell on
 creates the file, or repairs its header, first). And it reads `anix.nix` the way
 Nix does, so it can edit files the Shell one refuses: lists over several lines, or
 `anix.packages` holding comments, and replace a computed value like
-`lib.mkDefault "UTC"`. `anix package list` and `status` don't count an old-style
+`lib.mkDefault "UTC"`. When a setting is missing its `;` (which `nixos-rebuild`
+would reject anyway), it refuses every edit and names the line, where the Shell
+one still edited the other lines. `anix package list` and `status` don't count an old-style
 `nix profile` entry with no name as a package called `null`, and `anix profiles`
 reads the names Nix lists correctly (the Shell one glued them into one word).
 

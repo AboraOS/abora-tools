@@ -200,6 +200,26 @@ fn find_value_end(scanner: &mut Scanner) -> Result<usize, EditError> {
             None => return Err(Scanner::unclosed("setting (no ';')")),
             Some(b';') if open_lets == 0 => return Ok(scanner.pos),
             Some(b'(') | Some(b'[') | Some(b'{') => scanner.skip_group()?,
+            // `==`, `!=`, `<=` and `>=` are comparisons; a lone `=` outside a
+            // `let` starts the next setting, so this one is missing its `;`.
+            // Reading on to the next `;` would swallow that setting.
+            Some(b'=') if open_lets == 0 => {
+                let before = scanner.pos.checked_sub(1).map(|at| scanner.text[at]);
+                if scanner.starts_with("==") {
+                    scanner.pos += 2;
+                } else if matches!(before, Some(b'!' | b'<' | b'>' | b'=')) {
+                    scanner.pos += 1;
+                } else {
+                    let line = scanner.text[..scanner.pos]
+                        .iter()
+                        .filter(|b| **b == b'\n')
+                        .count()
+                        + 1;
+                    return Err(EditError::NotUnderstood(format!(
+                        "the setting before line {line} is missing its ';'"
+                    )));
+                }
+            }
             Some(byte) if byte.is_ascii_alphabetic() || byte == b'_' => {
                 // Read whole words, so `outlet` or `index` aren't `let` or `in`.
                 match scanner.read_name().as_str() {
@@ -295,6 +315,23 @@ pub fn insert_before_last_brace(text: &str, line: &str) -> Result<Outcome, EditE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_semicolon_is_refused_not_swallowed() {
+        let text = "{\n  anix.hostname = \"box\"\n\n  anix.timezone = \"UTC\";\n}\n";
+        let error = set(text, "hostname", &Value::Str("new".into())).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("before line 4 is missing its ';'"),
+            "{error}"
+        );
+        assert!(set(text, "timezone", &Value::Str("Europe/Paris".into())).is_err());
+        // Comparisons and `let` bindings inside a value are fine.
+        let ok = "{\n  anix.a = x == y;\n  anix.b = x != y;\n  anix.c = let z = 1; in z;\n}\n";
+        assert!(set(ok, "a", &Value::Bool(true)).is_ok());
+        assert!(set(ok, "c", &Value::Int(2)).is_ok());
+    }
 
     const FILE: &str = "{ pkgs, ... }:\n{\n  ## Your system name.\n  anix.hostname = \"abora\";\n  anix.gaming.enable = false; # off\n  anix.packages = with pkgs; [ git ];\n}\n";
 

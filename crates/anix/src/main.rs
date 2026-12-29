@@ -6,9 +6,9 @@
 //! test, boot, diff, switch, rollback, save, config, gc, help, learn,
 //! quickstart, docs, service, history, undo, nixos, doctor.
 //!
+//! Also plans and languages: run, language, validate-plan, apply-plan, diff-plan.
 //! Still handed to the Shell anix named by ABORA_ANIX_SHELL: the terminal GUI
-//! (--gui) and plans and language adapters (run, language, validate-plan,
-//! apply-plan, diff-plan), plus Abora OS's own commands, which go on to abora.sh.
+//! (--gui), plus Abora OS's own commands, which go on to abora.sh.
 
 #![forbid(unsafe_code)]
 
@@ -20,6 +20,7 @@ mod git;
 mod help;
 mod info;
 mod packages;
+mod plans;
 mod rebuild;
 mod system;
 
@@ -151,6 +152,11 @@ fn main() {
         "undo" => info::abt("undo", rest),
         "nixos" | "release" => doctor::nixos(&config, rest),
         "doctor" => doctor::doctor(&config, rest, || hand_to_shell(&args)),
+        "run" => plans::run(&config, rest),
+        "language" | "lang" => plans::language(&config, rest),
+        "validate-plan" => plans::validate_plan(rest),
+        "apply-plan" => plans::apply_plan_file(&config, rest),
+        "diff-plan" => plans::diff_plan(&config, rest),
         "grab" => {
             ui::warning("grab is its own command now, not part of anix: grab <app>");
             exit(1);

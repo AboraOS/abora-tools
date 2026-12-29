@@ -14,7 +14,10 @@ Then 1 to 4 random commands run against two copies of it: show, status,
 version, wallpapers, generations, config, save, init, apply, test, boot,
 diff, switch, rollback, the package commands, help, learn, docs,
 quickstart, service (fake systemctl, made-up unit names), history/undo
-(fake abora-abt), nixos (an Abora flake, a stable-release file, a failing
+(fake abora-abt), plans and languages (run, apply-plan, validate-plan,
+diff-plan, language: JSON, .anix and YAML plans, a fake adapter, broken
+manifests; abora-plan-tool is taken from $ABORA_PLAN_TOOL, or from beside
+the Rust anix), nixos (an Abora flake, a stable-release file, a failing
 or working `nix flake update`) and doctor.
 
 After every command both must agree on the exit code, stdout and stderr
@@ -120,7 +123,9 @@ SECRET_LINES = ["  # password = \"hunter2\";", "  services.x.apiKey = 1;", "  to
 
 def random_command(rng: random.Random) -> list[str]:
     profiles = ["abora", "gaming", "minimal", "bad name", "--now", ""]
-    choice = rng.randrange(26)
+    choice = rng.randrange(31)
+    if choice >= 26:
+        return random_plan_command(rng)
     if choice in (23, 24):
         return ["nixos" if rng.random() < 0.8 else "release"] + rng.choice(
             [[], ["status"], ["stable"], ["unstable"], ["stable"], ["unstable"], ["help"], ["bogus"]])
@@ -179,6 +184,111 @@ def random_command(rng: random.Random) -> list[str]:
     return [rng.choice(["tinypm", "grab"])]
 
 
+PLAN_OPS = [
+    {"op": "set", "key": "hostname", "value": "planbox"},
+    {"op": "package.add", "name": "firefox"},
+    {"op": "package.add", "name": "ripgrep"},
+    {"op": "package.remove", "name": "htop"},
+    {"op": "set", "key": "timezone", "value": "Europe/Paris"},
+    {"op": "set", "key": "timezone", "value": "Not/AZone"},
+    {"op": "set", "key": "desktop", "value": "plasma"},
+    {"op": "set", "key": "nosuch", "value": "x"},
+    {"op": "set", "key": "hostname", "value": ""},
+    {"op": "enable", "feature": "bluetooth"},
+    {"op": "enable", "feature": "gaming.steam"},
+    {"op": "enable", "feature": "gaming.kernel"},
+    {"op": "disable", "feature": "gaming.steam"},
+    {"op": "disable", "feature": "audio"},
+    {"op": "enable", "feature": "teleporter"},
+    {"op": "package.add", "name": "fire"},
+    {"op": "package.remove", "name": "nosuch"},
+    {"op": "package.add", "name": "bad name"},
+    {"op": "explode"},
+]
+
+NATIVE_LINES = ["set hostname nativebox", "set gc.dates Sun 03:00:00", "enable bluetooth", "disable openssh",
+                "enable gaming.steam", "package add git", "package remove htop", "# a comment", "",
+                "set timezone UTC"]
+BAD_NATIVE_LINES = ["package frob x", "launch rockets", "enable"]
+
+YAML_PLANS = ["set:\n  hostname: yamlbox\nenable: [bluetooth]\npackages:\n  add: [git]\n",
+              "disable:\n  - openssh\n", "set: &a\n  hostname: x\n", "nonsense: [1\n", ""]
+
+ADAPTER = """#!/usr/bin/env bash
+printf '%s' "$(cat "$FAKE_DIR/adapter-output")"
+[[ ! -e "$FAKE_DIR/adapter-fails" ]]
+"""
+
+
+def random_plan_command(rng: random.Random) -> list[str]:
+    plan = rng.choice(["plan.json", "plan.json", "plan.json", "plan.anix", "plan.anix", "plan.yaml", "plan.yml", "plan.toml", "plan.cfg",
+                       "noext", "missing.json"])
+    extra = rng.sample(["--yes", "-y", "--language", "--bogus"], rng.choice([0, 0, 1, 1, 2]))
+    if "--language" in extra:
+        extra.insert(extra.index("--language") + 1, rng.choice(["anix", "yaml", "toml", "nosuch", "broken"]))
+    choice = rng.randrange(6)
+    if choice == 0:
+        return ["run", "<ROOT>/plans/" + plan] + extra
+    json_plan = "<ROOT>/plans/" + rng.choice(["plan.json", "plan.json", "plan.json", "noext", plan])
+    if choice == 1:
+        return ["apply-plan", json_plan] + rng.choice([[], ["--yes"], ["-y"], ["--no"]])
+    if choice == 2:
+        return ["validate-plan"] + rng.choice([[json_plan], [json_plan], []])
+    if choice == 3:
+        return ["diff-plan"] + rng.choice([["<ROOT>/plans/" + plan], []])
+    if choice == 4:
+        return [rng.choice(["language", "lang"])] + rng.choice([[], ["list"], ["list"], ["bogus"]])
+    return ["language", "use"] + rng.sample(["anix", "yaml", "toml", "nosuch", "broken"], rng.randint(0, 1))
+
+
+def write_plans(root: Path, rng: random.Random) -> None:
+    plans = root / "plans"
+    plans.mkdir()
+    def plan_json() -> str:
+        # Mostly plans that pass the checks, so applying them gets tested too.
+        pool = PLAN_OPS[:12] if rng.random() < 0.7 else PLAN_OPS
+        pool = [op for op in pool if op.get("value") != "" and op.get("key") != "nosuch"
+                and op.get("feature") != "teleporter"] if pool is not PLAN_OPS else pool
+        ops = rng.sample(pool, rng.randint(1, 4)) if rng.random() < 0.95 else []
+        plan = {"planVersion": rng.choice(["1", "1", "1", "1", 1, "2"]), "language": rng.choice(["test", "", "toml"]),
+                "operations": ops}
+        if rng.random() < 0.05:
+            del plan["operations"]
+        return json.dumps(plan, indent=rng.choice([None, 2]))
+    (plans / "plan.json").write_text(plan_json() if rng.random() < 0.9 else "{ not json")
+    native = rng.sample(NATIVE_LINES, rng.randint(1, 4))
+    if rng.random() < 0.25:
+        native.insert(rng.randrange(len(native) + 1), rng.choice(BAD_NATIVE_LINES))
+    (plans / "plan.anix").write_text("\n".join(native) + "\n")
+    (plans / "plan.yaml").write_text(rng.choice(YAML_PLANS))
+    (plans / "plan.yml").write_text(rng.choice(YAML_PLANS))
+    (plans / "plan.toml").write_text("hostname = 'x'\n")
+    (plans / "plan.cfg").write_text("x\n")
+    (plans / "noext").write_text(plan_json())
+    (root / "fake/adapter-output").write_text(plan_json() if rng.random() < 0.8 else "garbage")
+    if rng.random() < 0.15:
+        (root / "fake/adapter-fails").write_text("")
+    write_fake(root / "bin/toml-adapter", ADAPTER)
+    for dir_name in ("user-languages", "system-languages"):
+        (root / dir_name).mkdir()
+    def manifest(id_: str, command: list[str], extensions: list[str], version="1") -> str:
+        return json.dumps({"id": id_, "name": id_.upper() + " plans", "planVersion": version,
+                           "extensions": extensions, "command": command})
+    where = lambda: root / rng.choice(["user-languages", "system-languages"])  # noqa: E731
+    if rng.random() < 0.8:
+        (where() / "toml.json").write_text(manifest("toml", ["toml-adapter"], [".toml"]))
+    if rng.random() < 0.5:
+        (where() / "broken.json").write_text(manifest("broken", ["no-such-adapter-cmd"], [".cfg"]))
+    if rng.random() < 0.3:
+        (where() / "old.json").write_text(manifest("old", ["toml-adapter"], [".old"], version="0"))
+    if rng.random() < 0.3:
+        (where() / "bad.json").write_text("{ nope")
+    if rng.random() < 0.2:
+        (where() / "empty.json").write_text(json.dumps({"id": "empty", "planVersion": "1", "command": []}))
+    if rng.random() < 0.3:
+        (root / "user-languages/toml-again.json").write_text(manifest("toml", ["toml-adapter"], [".toml"]))
+
+
 def write_fake(path: Path, text: str) -> None:
     path.write_text(text)
     path.chmod(0o755)
@@ -210,8 +320,10 @@ def make_sandbox(root: Path, rng: random.Random) -> None:
                             ("keyboard_xkb", "us"), ("desktop", rng.choice(["gnome", "plasma", "nonsense"])),
                             ("wallpaper", "titlis-alps.jpg")]:
             text = text.replace("${" + name + "}", value)
+        # (No setting missing its `;`: the Rust anix refuses every edit of such
+        # a file, where the Shell one edits lines other than the broken one.)
         if rng.random() < 0.2:
-            text = text.replace('anix.hostname = "box";', 'anix.hostname = "box"')
+            text = text.replace('anix.hostname = "box";', 'anix.hostname = "box"; # mine')
         if rng.random() < 0.1:
             text = text.replace("anix.enable = true;", "anix.enable = true;\n  abora = { };")
         if rng.random() < 0.2:
@@ -276,6 +388,7 @@ def make_sandbox(root: Path, rng: random.Random) -> None:
         (fake / "rebuild-code").write_text(str(rng.choice([1, 2, 100])))
     if rng.random() < 0.8:
         (root / "nixos-stable").write_text(rng.choice(["nixos-25.11\n", " nixos-25.05 ", "nixos-unstable", "25.11"]))
+    write_plans(root, rng)
     profile_list = rng.choice(PROFILE_LISTS)
     if profile_list is not None:
         (fake / "profile.json").write_text(profile_list if isinstance(profile_list, str) else json.dumps(profile_list))
@@ -286,7 +399,7 @@ def make_sandbox(root: Path, rng: random.Random) -> None:
         (fake / "old-nix").write_text("")
 
 
-def sandbox_env(root: Path, shell_anix: str, assume_yes: bool, abora_tools_bin: str) -> dict[str, str]:
+def sandbox_env(root: Path, shell_anix: str, assume_yes: bool, plan_tool: str) -> dict[str, str]:
     path = f"{root / 'bin'}:{os.environ['PATH']}"
     env = {
         "PATH": path,
@@ -310,6 +423,9 @@ def sandbox_env(root: Path, shell_anix: str, assume_yes: bool, abora_tools_bin: 
         # The layer doctor; without this, Abora's own doctor (abora.sh) takes over.
         "ANIX_DOCTOR_LAYER_ONLY": "1",
         "ABORA_ANIX_SHELL": shell_anix,
+        "ABORA_PLAN_TOOL_BIN": plan_tool,
+        "ANIX_USER_LANGUAGE_DIR": str(root / "user-languages"),
+        "ANIX_SYSTEM_LANGUAGE_DIR": str(root / "system-languages"),
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_CONFIG_NOSYSTEM": "1",
     }
@@ -355,6 +471,10 @@ def main() -> int:
     cases = int(sys.argv[3]) if len(sys.argv) > 3 else 200
     seed = int(sys.argv[4]) if len(sys.argv) > 4 else random.randrange(1 << 30)
     rng = random.Random(seed)
+    plan_tool = os.environ.get("ABORA_PLAN_TOOL") or str(Path(rust).parent / "abora-plan-tool")
+    if not os.access(plan_tool, os.X_OK):
+        print(f"No abora-plan-tool at {plan_tool}; set ABORA_PLAN_TOOL to it.")
+        return 64
     print(f"{cases} cases, seed {seed}")
 
     failures = 0
@@ -377,9 +497,12 @@ def main() -> int:
             problems = []
             for args in commands:
                 commands_run += 1
-                got_rust = run([rust], args, sandbox_env(sides["rust"], shell_anix, assume_yes, ""), sides["rust"])
-                got_shell = run(["bash", shell_anix], args,
-                                sandbox_env(sides["shell"], shell_anix, assume_yes, ""), sides["shell"])
+                rust_args = [a.replace("<ROOT>", str(sides["rust"])) for a in args]
+                shell_args = [a.replace("<ROOT>", str(sides["shell"])) for a in args]
+                got_rust = run([rust], rust_args, sandbox_env(sides["rust"], shell_anix, assume_yes, plan_tool),
+                               sides["rust"])
+                got_shell = run(["bash", shell_anix], shell_args,
+                                sandbox_env(sides["shell"], shell_anix, assume_yes, plan_tool), sides["shell"])
                 commands_ok += got_rust[0] == 0
                 if got_rust != got_shell:
                     report = [f"anix {args!r}: exit rust {got_rust[0]}, shell {got_shell[0]}"]

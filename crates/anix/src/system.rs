@@ -173,12 +173,9 @@ pub fn output_if_ok(command: &mut Command) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// A new empty file named like `mktemp "${TMPDIR:-/tmp}/<prefix>.XXXXXX<suffix>"`.
-pub fn temp_file(prefix: &str, suffix: &str) -> PathBuf {
-    let dir = env::var("TMPDIR")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .unwrap_or_else(|| "/tmp".into());
+/// A new empty file named `<start>.XXXXXX<suffix>` (six random letters),
+/// created only if no such file exists, like mktemp.
+pub fn new_unique_file(start: &str, suffix: &str) -> PathBuf {
     let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     for attempt in 0..100u64 {
         let nanos = SystemTime::now()
@@ -195,7 +192,7 @@ pub fn temp_file(prefix: &str, suffix: &str) -> PathBuf {
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
         }
-        let path = Path::new(&dir).join(format!("{prefix}.{tag}{suffix}"));
+        let path = PathBuf::from(format!("{start}.{tag}{suffix}"));
         if OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -205,8 +202,19 @@ pub fn temp_file(prefix: &str, suffix: &str) -> PathBuf {
             return path;
         }
     }
-    ui::error(&format!("Could not create a temporary file in {dir}"));
+    ui::error(&format!(
+        "Could not create a file named like {start}.XXXXXX"
+    ));
     exit(1);
+}
+
+/// A new empty file named like `mktemp "${TMPDIR:-/tmp}/<prefix>.XXXXXX<suffix>"`.
+pub fn temp_file(prefix: &str, suffix: &str) -> PathBuf {
+    let dir = env::var("TMPDIR")
+        .ok()
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| "/tmp".into());
+    new_unique_file(&format!("{dir}/{prefix}"), suffix)
 }
 
 /// A new empty directory, like `mktemp -d`.

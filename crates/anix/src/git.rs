@@ -312,7 +312,7 @@ pub fn tool_setting(config: &Config, key: &str, fallback: &str) -> String {
     String::new()
 }
 
-fn set_tool_setting(config: &Config, key: &str, value: &str) {
+pub fn set_tool_setting(config: &Config, key: &str, value: &str) {
     system::need_root();
     if let Err(error) = fs::create_dir_all(&config.state_dir) {
         ui::error(&format!(

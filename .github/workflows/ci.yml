@@ -157,7 +157,8 @@ jobs:
           export PATH="$HOME/.nix-profile/bin:$PATH"
           nix build --print-build-logs -o anix-result .#abora-anix
           python3 tests/parity/anix_shell_parity.py anix-result/bin/anix abora-os/scripts/core/anix.sh 500
-          python3 tests/parity/anix_system_parity.py anix-result/bin/anix abora-os/scripts/core/anix.sh 300
+          ABORA_PLAN_TOOL="$PWD/result/bin/abora-plan-tool" \
+            python3 tests/parity/anix_system_parity.py anix-result/bin/anix abora-os/scripts/core/anix.sh 300
 
       - name: The Shell anix's own tests, run against the Rust anix
         run: bash tests/parity/anix_shell_suite.sh anix-result/bin/anix abora-os
