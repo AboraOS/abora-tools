@@ -1,21 +1,27 @@
 //! anix, the Rust version for Abora 5.
 //!
-//! The commands that edit anix.nix (set, enable, disable, package add and
-//! remove) are ported. Everything else is handed to the Shell anix named by
-//! ABORA_ANIX_SHELL, so this binary can take over one command at a time:
+//! Ported from scripts/core/anix.sh: show, status, version, wallpapers,
+//! profiles, generations, init, edit, set, enable, disable, package (add,
+//! remove, install, uninstall, list, search, upgrade, try, keep), apply,
+//! test, boot, diff, switch, rollback, save, config, gc.
 //!
-//!   anix set <key> <value>
-//!   anix enable|disable <feature>
-//!   anix package add|remove <name>
+//! Every other command is handed to the Shell anix named by ABORA_ANIX_SHELL,
+//! so the rest can move over one command at a time.
 
 #![forbid(unsafe_code)]
 
 mod checks;
 mod commands;
 mod config;
+mod git;
+mod info;
+mod packages;
+mod rebuild;
+mod system;
 
 use std::env;
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{exit, Command};
 
 use abora_core::ui;
@@ -28,7 +34,7 @@ fn hand_to_shell(args: &[String]) -> ! {
     if shell_anix.is_empty() {
         let command = args.first().map(String::as_str).unwrap_or("");
         ui::error(&format!("'anix {command}' isn't in the Rust anix yet."));
-        ui::dim_line("It has: set, enable, disable, package add, package remove.");
+        ui::dim_line("Set ABORA_ANIX_SHELL to the Shell anix to use it.");
         exit(64);
     }
     let error = Command::new(&shell_anix).args(args).exec();
@@ -36,11 +42,45 @@ fn hand_to_shell(args: &[String]) -> ! {
     exit(1);
 }
 
+/// Whether the Abora OS backend (abora.sh) is here, as anix.sh's abora_backend looks for it.
+fn abora_backend_exists() -> bool {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(path) = env::var("ANIX_ABORA_BACKEND") {
+        if !path.is_empty() {
+            candidates.push(PathBuf::from(path));
+        }
+    }
+    if let Ok(shell_anix) = env::var("ABORA_ANIX_SHELL") {
+        if let Some(dir) = PathBuf::from(shell_anix).parent() {
+            candidates.push(dir.join("abora.sh"));
+        }
+    }
+    candidates.push(PathBuf::from("/etc/abora/abora.sh"));
+    candidates.iter().any(|path| path.is_file())
+}
+
+/// `anix package <action> ...`.
+fn package(config: &Config, rest: &[String]) {
+    let action = rest.first().map(String::as_str).unwrap_or("");
+    let after: &[String] = if rest.is_empty() { rest } else { &rest[1..] };
+    match action {
+        "install" | "get" => packages::install(config, after),
+        "uninstall" => packages::uninstall(config, after),
+        "list" | "ls" | "" => packages::list(config),
+        "search" | "find" => packages::search(config, after),
+        "upgrade" | "update" => packages::upgrade(config, after),
+        "try" | "shell" => packages::try_out(config, after),
+        "keep" => packages::keep(config, after),
+        "help" | "--help" | "-h" => print!("{}", commands::PACKAGE_USAGE),
+        _ => commands::package(config, action, after),
+    }
+}
+
 fn main() {
     config::put_system_path_first();
     let args: Vec<String> = env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("");
-    let rest = if args.is_empty() {
+    let rest: &[String] = if args.is_empty() {
         &args[..]
     } else {
         &args[1..]
@@ -48,18 +88,59 @@ fn main() {
     let config = Config::from_env();
 
     match command {
+        "version" | "--version" | "-v" => info::version(&config),
+        "status" => info::status(&config),
+        "show" | "" => info::show(&config),
+        "wallpapers" => info::wallpapers(&config),
+        "init" => info::init(&config),
+        "edit" => info::edit(&config),
+        "profiles" | "profile" | "ls" => rebuild::profiles(&config),
+        "generations" | "gens" => rebuild::generations(&config),
         "set" => commands::set(&config, rest),
         "enable" => commands::toggle(&config, true, rest),
         "disable" => commands::toggle(&config, false, rest),
-        "package" | "pkg" => {
-            let action = rest.first().map(String::as_str).unwrap_or("");
-            match action {
-                "add" | "remove" | "rm" => commands::package(&config, action, &rest[1..]),
-                "install" | "get" | "uninstall" | "list" | "ls" | "" | "search" | "find"
-                | "upgrade" | "update" | "try" | "shell" | "keep" => hand_to_shell(&args),
-                "help" | "--help" | "-h" => print!("{}", commands::PACKAGE_USAGE),
-                _ => commands::package(&config, action, &rest[1..]),
+        "package" | "pkg" => package(&config, rest),
+        "apply" => rebuild::apply(&config),
+        "test" => rebuild::test(&config, rest),
+        "boot" => rebuild::boot(&config, rest),
+        "diff" => rebuild::diff(&config, rest),
+        "switch" => rebuild::switch(&config, rest),
+        "rollback" => rebuild::rollback(&config, rest),
+        "gc" | "clean" => rebuild::gc(rest),
+        "save" => git::save(&config, rest.first().map(String::as_str)),
+        "config" => {
+            let sub = rest.first().map(String::as_str).unwrap_or("show");
+            let key = rest.get(1).map(String::as_str).unwrap_or("");
+            if sub == "tool" {
+                git::tool_config(&config, &rest[1..]);
+            } else if key.starts_with("snapshots.")
+                || !abora_backend_exists()
+                || !system::have("abora-config")
+            {
+                git::tool_config(&config, rest);
+            } else {
+                // Abora's own settings, through abora.sh.
+                hand_to_shell(&args);
             }
+        }
+        "install" => {
+            // `anix install pre-alpha` is an Abora OS command.
+            if rest.first().map(String::as_str) == Some("pre-alpha") {
+                hand_to_shell(&args);
+            }
+            packages::install(&config, rest);
+        }
+        "uninstall" => packages::uninstall(&config, rest),
+        "search" => packages::search(&config, rest),
+        "tinypm" => {
+            ui::warning("TinyPM was removed in Abora OS 4.2. Use: grab <app>, or anix package");
+            ui::blank();
+            print!("{}", commands::PACKAGE_USAGE);
+            exit(1);
+        }
+        "grab" => {
+            ui::warning("grab is its own command now, not part of anix: grab <app>");
+            exit(1);
         }
         _ => hand_to_shell(&args),
     }

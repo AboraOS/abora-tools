@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Compare the Rust anix and the Shell anix on the commands that rebuild,
+snapshot and show the system.
+
+Each case builds a sandbox: an anix.nix (or none), maybe a flake.nix with
+profiles, maybe a Git snapshot repo (clean or with unsaved changes), maybe
+system generation links, anix's own settings file, and fake nixos-rebuild,
+nix, nix-env and nix-collect-garbage programs. The fakes write down how they
+were called and succeed or fail as the case says (with the kind of error
+Nix prints: an unknown option, an unfree package, a syntax error, a missing
+package, a network failure).
+
+Then 1 to 4 random commands run against two copies of it: show, status,
+version, wallpapers, generations, config, save, init, apply,
+test, boot, diff, switch, rollback and the package commands.
+
+After every command both must agree on the exit code, stdout and stderr
+(sandbox paths and random temp names replaced by placeholders). At the end
+they must have called the fake programs in the same way, and left the same
+anix.nix, settings file and snapshot history.
+
+Not tested here: `gc` and `profiles`. The Shell anix puts the system folders
+(/usr/bin and so on) before the PATH it is given, so for commands it runs as
+the user (not through ANIX_ROOT_PATH) it would find the machine's real Nix
+instead of the fakes: `gc user` would really collect garbage, and `profiles`
+would run a real `nix eval`. anix.test.sh covers `profiles` with its own fakes.
+
+Usage: anix_system_parity.py <rust anix> <scripts/core/anix.sh> [cases] [seed]
+Needs bash and git on PATH.
+"""
+
+import difflib
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TEMPLATE = (HERE / "../../crates/anix/src/template.nix").read_text()
+
+FAKE_REBUILD = r"""#!/usr/bin/env bash
+printf 'nixos-rebuild %s\n' "$*" >> "$FAKE_DIR/calls"
+action="$1"
+if [[ -f "$FAKE_DIR/rebuild-fails-$action" || -f "$FAKE_DIR/rebuild-fails" ]]; then
+    cat "$FAKE_DIR/rebuild-error" >&2
+    exit "$(cat "$FAKE_DIR/rebuild-code" 2>/dev/null || echo 1)"
+fi
+echo "building the system configuration..."
+echo "fake rebuild: done" >&2
+"""
+
+FAKE_NIX = r"""#!/usr/bin/env bash
+printf 'nix %s\n' "$*" >> "$FAKE_DIR/calls"
+case "$1 $2" in
+    "profile list") cat "$FAKE_DIR/profile.json" 2>/dev/null; exit 0 ;;
+    "profile add")
+        [[ "${3:-}" == --help ]] && { [[ -f "$FAKE_DIR/old-nix" ]] && exit 1; exit 0; } ;;
+esac
+if [[ "$1" == eval ]]; then exit 1; fi
+if [[ -f "$FAKE_DIR/nix-fails" ]]; then
+    cat "$FAKE_DIR/nix-error" >&2
+    exit 1
+fi
+echo "nix: ok"
+"""
+
+FAKE_NIX_ENV = r"""#!/usr/bin/env bash
+printf 'nix-env %s\n' "$*" >> "$FAKE_DIR/calls"
+[[ -f "$FAKE_DIR/generations" ]] && cat "$FAKE_DIR/generations"
+exit 0
+"""
+
+FAKE_GC = r"""#!/usr/bin/env bash
+printf 'nix-collect-garbage %s\n' "$*" >> "$FAKE_DIR/calls"
+echo "0 store paths deleted"
+"""
+
+NIX_ERRORS = [
+    "error: The option `anix.nosuch' does not exist. Definition values:\n- In `/etc/nixos/anix.nix'\n",
+    "error: The option `abora' does not exist.\n",
+    "error: Package 'steam' has an unfree license ('unfreeRedistributable'), refusing to evaluate.\n",
+    "line 1\nline 2\nerror: syntax error, unexpected '}'\n  at /etc/nixos/anix.nix:12:1\nline 5\n\nline 7\n",
+    "\n".join(f"build line {i}" for i in range(30)) + "\n",
+    "error: flake 'flake:nixpkgs' does not provide attribute 'packages.x86_64-linux.nosuch'\n",
+    "error: unable to download 'https://cache.nixos.org/x': Could not resolve host\n",
+    "",
+]
+
+PROFILE_LISTS = [
+    None,
+    {"elements": {"hello": {}, "cowsay": {}}},
+    {"elements": [{"attrPath": "legacyPackages.x86_64-linux.htop"}, {"attrPath": "a."}]},
+    {"elements": {}},
+    "not json",
+]
+
+SECRET_LINES = ["  # password = \"hunter2\";", "  services.x.apiKey = 1;", "  token: abc"]
+
+
+def random_command(rng: random.Random) -> list[str]:
+    profiles = ["abora", "gaming", "minimal", "bad name", "--now", ""]
+    choice = rng.randrange(19)
+    if choice == 0:
+        return [rng.choice(["show", "status", "version", "-v", "wallpapers", "init"])]
+    if choice == 1:
+        return [rng.choice(["generations", "gens"])]
+    if choice == 2:
+        return rng.choice([["config"], ["config", "show"], ["config", "tool", "show"],
+                           ["config", "set", "snapshots.push", rng.choice(["true", "off", "maybe", "1"])],
+                           ["config", "set", "other.key", "x"], ["config", "set"], ["config", "bogus"]])
+    if choice == 3:
+        return ["save"] + rng.choice([[], ["my snapshot"], ["x; y"]])
+    if choice in (4, 5):
+        return ["apply"]
+    if choice == 6:
+        return [rng.choice(["test", "boot", "diff"])] + rng.choice([[], ["nix"], ["nix", rng.choice(profiles)], ["other"]])
+    if choice in (7, 8):
+        args = ["switch"]
+        for _ in range(rng.randint(0, 3)):
+            args.append(rng.choice(["nix", "gaming", "--now", "--fast", "bad name"]))
+        return args
+    if choice in (9, 10):
+        args = ["rollback"]
+        for _ in range(rng.randint(0, 3)):
+            args.append(rng.choice(["nix", "gaming", "--now", "other", "--x"]))
+        return args
+    if choice == 11:
+        return [rng.choice(["status", "show"])]
+    if choice == 12:
+        return ["package", rng.choice(["list", "ls", ""])]
+    if choice == 13:
+        return [rng.choice(["package install", "install", "package get"])][0].split() + \
+            rng.sample(["hello", "cowsay", "firefox", "github:owner/tool", "bad..name", "-x", "htop"], rng.randint(0, 2))
+    if choice == 14:
+        return [rng.choice(["package uninstall", "uninstall"])][0].split() + \
+            rng.sample(["hello", "htop", "firefox", "nosuch", "a..b"], rng.randint(0, 2))
+    if choice == 15:
+        return ["package", rng.choice(["upgrade", "update"])] + rng.sample(["hello", "bad..x"], rng.randint(0, 1))
+    if choice == 16:
+        return rng.choice([["package", "search", "fire"], ["search"], ["search", "a", "b"], ["package", "find"]])
+    if choice == 17:
+        return ["package", "keep"] + rng.sample(["hello", "firefox", "3d!"], rng.randint(0, 1))
+    return [rng.choice(["tinypm", "grab"])]
+
+
+def write_fake(path: Path, text: str) -> None:
+    path.write_text(text)
+    path.chmod(0o755)
+
+
+def make_sandbox(root: Path, rng: random.Random) -> None:
+    etc = root / "etc"
+    etc.mkdir(parents=True)
+    (root / "home").mkdir()
+    (root / "tmp").mkdir()
+    fake = root / "fake"
+    fake.mkdir()
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    write_fake(bin_dir / "nixos-rebuild", FAKE_REBUILD)
+    write_fake(bin_dir / "nix", FAKE_NIX)
+    write_fake(bin_dir / "nix-collect-garbage", FAKE_GC)
+    if rng.random() < 0.7:
+        write_fake(bin_dir / "nix-env", FAKE_NIX_ENV)
+    if rng.random() < 0.5:
+        (fake / "generations").write_text("   1   2026-01-01 10:00:00\n   2   2026-02-01 10:00:00   (current)\n")
+
+    if rng.random() < 0.8:
+        text = TEMPLATE
+        for name, value in [("hostname", "box"), ("timezone", "UTC"), ("keyboard_console", "us"),
+                            ("keyboard_xkb", "us"), ("desktop", rng.choice(["gnome", "plasma", "nonsense"])),
+                            ("wallpaper", "titlis-alps.jpg")]:
+            text = text.replace("${" + name + "}", value)
+        if rng.random() < 0.2:
+            text = text.replace('anix.hostname = "box";', 'anix.hostname = "box"')
+        if rng.random() < 0.1:
+            text = text.replace("anix.enable = true;", "anix.enable = true;\n  abora = { };")
+        if rng.random() < 0.2:
+            text = text.replace("anix.packages = with pkgs; [ ];", "anix.packages = with pkgs; [ firefox htop ];")
+        if rng.random() < 0.15:
+            text = text.replace("anix.allowUnfree = true;", "anix.allowUnfree = false;")
+        if rng.random() < 0.2:
+            text = text.replace("anix.services.audio = true;", "anix.services.audio = lib.mkDefault true ;")
+        (etc / "anix.nix").write_text(text)
+    if rng.random() < 0.5:
+        desktop = rng.choice(["gnome", "plasma"])
+        (etc / "abora-local.nix").write_text(f'{{ ... }}:\n{{\n  abora.desktop = "{desktop}";\n}}\n')
+    if rng.random() < 0.5:
+        names = rng.sample(["abora", "gaming", "minimal", "work"], rng.randint(1, 3))
+        body = "\n".join(f"    {n} = nixpkgs.lib.nixosSystem {{ }};" for n in names)
+        (etc / "flake.nix").write_text("{\n  outputs = { nixpkgs, ... }: {\n" + body + "\n  };\n}\n")
+    if rng.random() < 0.3:
+        (etc / "flake.lock").write_text("{}\n")
+    if rng.random() < 0.15:
+        (etc / "secrets.nix").write_text("{\n" + rng.choice(SECRET_LINES) + "\n}\n")
+    if rng.random() < 0.4:
+        state = etc / ".anix"
+        state.mkdir()
+        (state / "config").write_text(rng.choice(["snapshots.push=false\n", "snapshots.push = true\n",
+                                                  "other=1\n", "snapshots.push=false"]))
+    if rng.random() < 0.5:
+        env = {**os.environ, "HOME": str(root / "home")}
+        subprocess.run(["git", "-C", str(etc), "-c", "init.defaultBranch=main", "init", "-q"], check=True, env=env)
+        subprocess.run(["git", "-C", str(etc), "add", "-A"], check=True, env=env)
+        subprocess.run(["git", "-C", str(etc), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "first",
+                        "--allow-empty"], check=True, env=env)
+        if rng.random() < 0.5:
+            (etc / "extra.nix").write_text("{ }\n")
+    profiles = root / "profiles"
+    profiles.mkdir()
+    for number in rng.sample([1, 2, 3, 10, 11], rng.randint(0, 4)):
+        (profiles / f"system-{number}-link").write_text("")
+    if rng.random() < 0.3:
+        (profiles / "system").write_text("")
+    if rng.random() < 0.5:
+        os.symlink("/nix/store/abc-nixos-system", root / "current-system")
+    if rng.random() < 0.3:
+        wallpapers = root / "wallpapers"
+        wallpapers.mkdir()
+        for name in rng.sample(["a.jpg", "b.png", "c d.jpg"], rng.randint(1, 3)):
+            (wallpapers / name).write_text("x")
+
+    if rng.random() < 0.35:
+        (fake / "rebuild-fails" if rng.random() < 0.5 else fake / f"rebuild-fails-{rng.choice(['switch', 'dry-build', 'test'])}").write_text("")
+        (fake / "rebuild-error").write_text(rng.choice(NIX_ERRORS))
+        (fake / "rebuild-code").write_text(str(rng.choice([1, 2, 100])))
+    profile_list = rng.choice(PROFILE_LISTS)
+    if profile_list is not None:
+        (fake / "profile.json").write_text(profile_list if isinstance(profile_list, str) else json.dumps(profile_list))
+    if rng.random() < 0.3:
+        (fake / "nix-fails").write_text("")
+        (fake / "nix-error").write_text(rng.choice(NIX_ERRORS))
+    if rng.random() < 0.2:
+        (fake / "old-nix").write_text("")
+
+
+def sandbox_env(root: Path, shell_anix: str, assume_yes: bool, abora_tools_bin: str) -> dict[str, str]:
+    path = f"{root / 'bin'}:{os.environ['PATH']}"
+    env = {
+        "PATH": path,
+        "ANIX_ROOT_PATH": path,
+        "HOME": str(root / "home"),
+        "TMPDIR": str(root / "tmp"),
+        "TERM": "dumb",
+        "LC_ALL": "C.UTF-8",
+        "FAKE_DIR": str(root / "fake"),
+        "ANIX_NO_SUDO": "1",
+        "ABORA_NO_ABT": "1",
+        "ABORA_VERSION": "test",
+        "ANIX_VERSION": "9.9.9",
+        "ANIX_SYSTEM_CONFIG": str(root / "etc"),
+        "ANIX_WALLPAPER_DIR": str(root / "wallpapers"),
+        "ANIX_SYSTEM_PROFILE": str(root / "profiles/system"),
+        "ANIX_CURRENT_SYSTEM": str(root / "current-system"),
+        "ANIX_NIX_BIN": str(root / "bin/nix"),
+        "ANIX_ABORA_BACKEND": str(root / "no-backend"),
+        "ABORA_ANIX_SHELL": shell_anix,
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    if assume_yes:
+        env["ANIX_ASSUME_YES"] = "1"
+    return env
+
+
+TEMP_NAME = re.compile(r"(anix-[a-z-]+|tmp)\.[A-Za-z0-9]{6,10}")
+
+
+def normalize(text: str, root: Path) -> str:
+    return TEMP_NAME.sub(r"\1.XXXXXX", text.replace(str(root), "<ROOT>"))
+
+
+def run(program: list[str], args: list[str], env: dict[str, str], root: Path) -> tuple[int, str, str]:
+    done = subprocess.run(program + args, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=120)
+    return done.returncode, normalize(done.stdout, root), normalize(done.stderr, root)
+
+
+def final_state(root: Path) -> dict[str, str]:
+    state = {}
+    for name in ["etc/anix.nix", "etc/.anix/config", "fake/calls"]:
+        path = root / name
+        state[name] = normalize(path.read_text(), root) if path.exists() else "<missing>"
+    log = subprocess.run(["git", "-C", str(root / "etc"), "log", "--format=%s|%an|%ae"],
+                         capture_output=True, text=True, env={**os.environ, "HOME": str(root / "home")})
+    state["git log"] = log.stdout if log.returncode == 0 else "<no repo>"
+    status = subprocess.run(["git", "-C", str(root / "etc"), "status", "--porcelain"],
+                            capture_output=True, text=True, env={**os.environ, "HOME": str(root / "home")})
+    state["git status"] = status.stdout if status.returncode == 0 else "<no repo>"
+    return state
+
+
+def main() -> int:
+    if len(sys.argv) < 3:
+        print(__doc__)
+        return 64
+    rust = str(Path(sys.argv[1]).resolve())
+    shell_anix = str(Path(sys.argv[2]).resolve())
+    cases = int(sys.argv[3]) if len(sys.argv) > 3 else 200
+    seed = int(sys.argv[4]) if len(sys.argv) > 4 else random.randrange(1 << 30)
+    rng = random.Random(seed)
+    print(f"{cases} cases, seed {seed}")
+
+    failures = 0
+    commands_run = 0
+    commands_ok = 0
+    for case in range(cases):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "base"
+            make_sandbox(base, rng)
+            sides = {}
+            for side in ("rust", "shell"):
+                sides[side] = Path(tmp) / side
+                shutil.copytree(base, sides[side], symlinks=True)
+            assume_yes = rng.random() < 0.6
+            commands = [random_command(rng) for _ in range(rng.randint(1, 4))]
+
+            problems = []
+            for args in commands:
+                commands_run += 1
+                got_rust = run([rust], args, sandbox_env(sides["rust"], shell_anix, assume_yes, ""), sides["rust"])
+                got_shell = run(["bash", shell_anix], args,
+                                sandbox_env(sides["shell"], shell_anix, assume_yes, ""), sides["shell"])
+                commands_ok += got_rust[0] == 0
+                if got_rust != got_shell:
+                    report = [f"anix {args!r}: exit rust {got_rust[0]}, shell {got_shell[0]}"]
+                    for label, ours, theirs in (("stdout", got_rust[1], got_shell[1]),
+                                                ("stderr", got_rust[2], got_shell[2])):
+                        if ours != theirs:
+                            diff = difflib.unified_diff(theirs.splitlines(), ours.splitlines(),
+                                                        f"shell {label}", f"rust {label}", lineterm="", n=1)
+                            report.extend(repr(line) for line in diff)
+                    problems.append("\n".join(report))
+                    break
+            if not problems:
+                rust_state, shell_state = final_state(sides["rust"]), final_state(sides["shell"])
+                for name in rust_state:
+                    if rust_state[name] != shell_state[name]:
+                        problems.append(f"{name} differs\n--- rust\n{rust_state[name]}\n--- shell\n{shell_state[name]}")
+
+            if problems:
+                failures += 1
+                if failures <= 4:
+                    print(f"\nCase {case} (assume_yes={assume_yes}), commands {commands!r}:")
+                    for problem in problems:
+                        print(problem)
+
+    print(f"\n{cases - failures}/{cases} cases identical "
+          f"({commands_run} commands, {commands_ok} of them succeeded)")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

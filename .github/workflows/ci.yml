@@ -136,18 +136,17 @@ jobs:
           nix build --print-build-logs -o vanta-update github:AboraOS/Abora-OS/edge#abora-update
           python3 tests/parity/update_core_diff.py result/bin/abora-update-core vanta-update/bin/abora-update-core 5000
 
-      # The Rust anix against the Shell anix.sh it replaces, on the same random
-      # commands in sandboxes: same exit codes, same output, same anix.nix.
-      # anix.sh is pinned to a commit; move the pin when anix.sh changes.
+      # The Rust anix against the Shell anix.sh it replaces: the same random
+      # commands in sandboxes (same exit codes, same output, same files), and
+      # the Shell anix's own test suites run against the Rust one. The main repo
+      # is pinned to a commit; move the pin when anix.sh changes.
       - name: Fetch the Shell anix it replaces
         uses: actions/checkout@v6
         with:
           repository: AboraOS/Abora-OS
-          ref: a62010b4a581e255e23d9141533fa6f465461147
+          ref: 5c08aedae40b254cf4312a27cf7f4d8c860a42ec
           path: abora-os
           persist-credentials: false
-          sparse-checkout: |
-            scripts/core
 
       - name: anix parity (Rust vs Shell)
         env:
@@ -158,3 +157,7 @@ jobs:
           export PATH="$HOME/.nix-profile/bin:$PATH"
           nix build --print-build-logs -o anix-result .#abora-anix
           python3 tests/parity/anix_shell_parity.py anix-result/bin/anix abora-os/scripts/core/anix.sh 500
+          python3 tests/parity/anix_system_parity.py anix-result/bin/anix abora-os/scripts/core/anix.sh 300
+
+      - name: The Shell anix's own tests, run against the Rust anix
+        run: bash tests/parity/anix_shell_suite.sh anix-result/bin/anix abora-os

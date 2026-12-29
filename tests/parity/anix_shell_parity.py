@@ -156,7 +156,7 @@ def sandbox_env(root: Path, shell_anix: str, assume_yes: bool) -> dict[str, str]
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(root / "home"),
-        "LC_ALL": "C",
+        "LC_ALL": "C.UTF-8",
         "ANIX_NO_SUDO": "1",
         "ABORA_NO_ABT": "1",
         "ABORA_VERSION": "test",

@@ -58,7 +58,7 @@
         abora-anix = tool pkgs {
           pname = "abora-anix";
           crate = "anix";
-          description = "anix for Abora 5: set, enable, disable and package add/remove, other commands handed to the Shell anix";
+          description = "anix for Abora 5: most commands ported, the rest handed to the Shell anix";
         };
         default = pkgs.symlinkJoin {
           name = "abora-tools";

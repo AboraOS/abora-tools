@@ -12,7 +12,8 @@ use anix_edit::list::{self, EditError, Outcome};
 use anix_edit::options::{self, Value};
 
 use crate::checks;
-use crate::config::{is_yes, Config};
+use crate::config::Config;
+use crate::system::is_yes;
 
 pub const PACKAGE_USAGE: &str = include_str!("package_usage.txt");
 
@@ -30,7 +31,7 @@ fn reason(error: &EditError) -> String {
 
 /// anix.sh's confirm: ANIX_ASSUME_YES says yes; without a terminal to ask
 /// on, take the default instead of waiting forever.
-fn confirm(prompt: &str, default_yes: bool) -> bool {
+pub fn confirm(prompt: &str, default_yes: bool) -> bool {
     if is_yes(env::var("ANIX_ASSUME_YES").ok()) {
         return true;
     }
@@ -51,6 +52,7 @@ fn confirm(prompt: &str, default_yes: bool) -> bool {
 
 /// Create anix.nix if needed and open the ABT transaction, before the first change.
 fn prepare(config: &Config) {
+    crate::system::need_root();
     config.ensure_anix_file();
     config.abt_pending();
 }

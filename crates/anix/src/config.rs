@@ -5,24 +5,17 @@
 use std::env;
 use std::fs;
 use std::io::Write;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{exit, Command, Stdio};
+use std::process::exit;
 
 use abora_core::ui;
+
+use crate::system::{self, need_root};
 
 /// The same PATH prefix anix.sh puts first, so system tools are found the same way.
 const SYSTEM_PATH: &str = "/run/wrappers/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 const TEMPLATE: &str = include_str!("template.nix");
-
-/// ANIX_* overrides accept these spellings for "yes", like anix.sh's is_yes.
-pub fn is_yes(value: Option<String>) -> bool {
-    matches!(
-        value.as_deref(),
-        Some("1" | "yes" | "true" | "on" | "y" | "Y" | "YES" | "TRUE" | "ON")
-    )
-}
 
 pub fn put_system_path_first() {
     let current = env::var("PATH").unwrap_or_default();
@@ -30,29 +23,58 @@ pub fn put_system_path_first() {
 }
 
 /// Every path anix reads or writes, each with its ANIX_* override.
+/// Every path anix reads or writes, each with its ANIX_* override (the same
+/// variables as anix.sh, so tests can point a whole run at a temp folder).
 pub struct Config {
     pub dir: PathBuf,
     pub anix_file: PathBuf,
     pub abora_local_file: PathBuf,
     pub wallpaper_dir: PathBuf,
+    pub flake_config_name: String,
+    pub tool_config: PathBuf,
+    pub state_dir: PathBuf,
+    pub current_system_link: PathBuf,
+    pub system_profile_link: PathBuf,
+    pub nix_bin: String,
+    pub version: String,
 }
 
 impl Config {
     pub fn from_env() -> Config {
-        let dir =
-            PathBuf::from(env::var("ANIX_SYSTEM_CONFIG").unwrap_or_else(|_| "/etc/nixos".into()));
+        let var = |name: &str, fallback: &str| -> String {
+            env::var(name).unwrap_or_else(|_| fallback.to_string())
+        };
+        let dir = PathBuf::from(var("ANIX_SYSTEM_CONFIG", "/etc/nixos"));
         let anix_file = env::var("ANIX_CONFIG_FILE")
             .map(PathBuf::from)
             .unwrap_or_else(|_| dir.join("anix.nix"));
-        let wallpaper_dir = PathBuf::from(
-            env::var("ANIX_WALLPAPER_DIR").unwrap_or_else(|_| "/etc/abora/wallpapers".into()),
-        );
+        let state_dir = env::var("ANIX_STATE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| dir.join(".anix"));
+        let tool_config = env::var("ANIX_TOOL_CONFIG")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| state_dir.join("config"));
         Config {
             abora_local_file: dir.join("abora-local.nix"),
+            wallpaper_dir: PathBuf::from(var("ANIX_WALLPAPER_DIR", "/etc/abora/wallpapers")),
+            flake_config_name: var("ANIX_FLAKE_CONFIG_NAME", "abora"),
+            current_system_link: PathBuf::from(var("ANIX_CURRENT_SYSTEM", "/run/current-system")),
+            system_profile_link: PathBuf::from(var(
+                "ANIX_SYSTEM_PROFILE",
+                "/nix/var/nix/profiles/system",
+            )),
+            nix_bin: var("ANIX_NIX_BIN", "nix"),
+            version: anix_version(),
             dir,
             anix_file,
-            wallpaper_dir,
+            state_dir,
+            tool_config,
         }
+    }
+
+    /// The config folder as anix.sh prints it (the variable as given).
+    pub fn dir_text(&self) -> String {
+        self.dir.display().to_string()
     }
 
     pub fn anix_file_text(&self) -> String {
@@ -92,16 +114,27 @@ impl Config {
 
     /// Create anix.nix from the template if it's missing (seeded from what the
     /// installer chose), or repair an old header that doesn't take `pkgs`.
+    /// Create anix.nix from the template if it's missing (seeded from what the
+    /// installer chose), or repair an old header that doesn't take `pkgs`.
+    /// Root is only asked for when one of those is needed.
     pub fn ensure_anix_file(&self) {
-        need_root();
         if self.anix_file.is_file() {
             self.repair_module_args();
             return;
         }
+        need_root();
         if let Err(error) = fs::create_dir_all(&self.dir) {
             ui::error(&format!("Can't create {}: {error}", self.dir.display()));
             exit(1);
         }
+        if let Err(error) = fs::write(&self.anix_file, self.render_template()) {
+            ui::error(&format!("Can't write {}: {error}", self.anix_file_text()));
+            exit(1);
+        }
+    }
+
+    /// The template filled in from abora-local.nix (anix.sh's render_template).
+    pub fn render_template(&self) -> String {
         let seed = |key: &str, fallback: &str| {
             self.read_abora_option(key)
                 .unwrap_or_else(|| fallback.into())
@@ -115,11 +148,7 @@ impl Config {
             ("desktop", seed("desktop", "gnome")),
             ("wallpaper", seed("wallpaper", "titlis-alps.jpg")),
         ];
-        let text = fill_template(TEMPLATE, &values);
-        if let Err(error) = fs::write(&self.anix_file, text) {
-            ui::error(&format!("Can't write {}: {error}", self.anix_file_text()));
-            exit(1);
-        }
+        fill_template(TEMPLATE, &values)
     }
 
     /// Older anix.nix files have a `{ ... }:` header without `pkgs`, which breaks
@@ -151,6 +180,7 @@ impl Config {
                 out.push_str(line);
             }
         }
+        need_root();
         self.write_anix(&out);
     }
 
@@ -163,21 +193,101 @@ impl Config {
         ) {
             return;
         }
-        if find_in_path("abora-abt").is_none() {
+        if !system::have("abora-abt") {
             return;
         }
-        let mut command = Command::new("abora-abt");
-        command
-            .args(["pending", "--name", "anix config changes", "--config"])
-            .arg(&self.dir)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        if is_yes(env::var("ANIX_NO_SUDO").ok()) {
-            if let Ok(root_path) = env::var("ANIX_ROOT_PATH") {
-                command.env("PATH", root_path);
+        let dir = self.dir_text();
+        let mut command = system::as_root(
+            "abora-abt",
+            &["pending", "--name", "anix config changes", "--config", &dir],
+        );
+        system::quietly_succeeds(&mut command);
+    }
+
+    /// The `abora-abt run ... --` words that wrap a rebuild in an ABT
+    /// transaction (abora-ui.sh's abora_abt_prefix); empty without ABT.
+    pub fn abt_prefix(&self, name: &str) -> Vec<String> {
+        if matches!(
+            env::var("ABORA_NO_ABT").as_deref(),
+            Ok("1" | "yes" | "true")
+        ) {
+            return Vec::new();
+        }
+        if !system::have("abora-abt") {
+            return Vec::new();
+        }
+        vec![
+            "abora-abt".into(),
+            "run".into(),
+            "--name".into(),
+            name.into(),
+            "--config".into(),
+            self.dir_text(),
+            "--".into(),
+        ]
+    }
+
+    /// `anix.<key> = true|false;` (anix.sh's read_anix_bool_option).
+    pub fn read_anix_bool(&self, key: &str) -> Option<String> {
+        let text = self.read_anix();
+        for line in text.lines() {
+            let Some(rest) = setting_value(line, "anix", key) else {
+                continue;
+            };
+            for word in ["true", "false"] {
+                if rest
+                    .strip_prefix(word)
+                    .is_some_and(|tail| tail.starts_with(';'))
+                {
+                    return Some(word.to_string());
+                }
             }
         }
-        let _ = command.status();
+        None
+    }
+
+    /// The raw text of `anix.<key> = <text>;` up to the first `;`, as
+    /// show_config reads allowUnfree and the services.
+    pub fn read_anix_raw(&self, key: &str) -> Option<String> {
+        let text = self.read_anix();
+        for line in text.lines() {
+            let Some(after_equals) = setting_after_equals(line, "anix", key) else {
+                continue;
+            };
+            let Some(semicolon) = after_equals.find(';') else {
+                continue;
+            };
+            let before = &after_equals[..semicolon];
+            let trimmed = before.trim_start_matches(is_space);
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+            // `[^;]+` takes back one space when only spaces are left.
+            if let Some(last) = before.chars().last() {
+                return Some(last.to_string());
+            }
+        }
+        None
+    }
+
+    /// The words inside the first one-line `anix.packages = with pkgs; [ ... ];`
+    /// (anix.sh's declared_packages).
+    pub fn declared_packages(&self) -> Vec<String> {
+        let text = self.read_anix();
+        for line in text.lines() {
+            let Some(after_equals) = setting_after_equals(line, "anix", "packages") else {
+                continue;
+            };
+            let rest = after_equals.trim_start_matches(is_space);
+            let Some(rest) = rest.strip_prefix("with pkgs; [") else {
+                continue;
+            };
+            let Some(end) = rest.rfind("];") else {
+                continue;
+            };
+            return rest[..end].split_whitespace().map(String::from).collect();
+        }
+        Vec::new()
     }
 }
 
@@ -215,17 +325,37 @@ fn fill_template(template: &str, values: &[(&str, String)]) -> String {
 /// The value of the first `<prefix>.<key> = "<value>";` line, like the sed in
 /// anix.sh: the value is everything up to the next quote, which must be
 /// followed by ";" (anything may come after that).
+/// `[[:space:]]` in a sed pattern.
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\x0b' | '\x0c')
+}
+
+/// For a line `<spaces><prefix>.<key><spaces>=`, what follows the `=`.
+fn setting_after_equals(line: &str, prefix: &str, key: &str) -> Option<String> {
+    let rest = line.trim_start_matches(is_space);
+    let rest = rest
+        .strip_prefix(prefix)?
+        .strip_prefix('.')?
+        .strip_prefix(key)?;
+    let rest = rest.trim_start_matches(is_space).strip_prefix('=')?;
+    Some(rest.to_string())
+}
+
+/// Like setting_after_equals, with the spaces after the `=` skipped too.
+fn setting_value(line: &str, prefix: &str, key: &str) -> Option<String> {
+    let rest = setting_after_equals(line, prefix, key)?;
+    Some(rest.trim_start_matches(is_space).to_string())
+}
+
+/// The value of the first `<prefix>.<key> = "<value>";` line, like the sed in
+/// anix.sh: the value is everything up to the next quote, which must be
+/// followed by ";" (anything may come after that).
 fn first_string_setting(text: &str, prefix: &str, key: &str) -> Option<String> {
-    let name = format!("{prefix}.{key}");
     for line in text.lines() {
-        let Some(rest) = line.trim_start_matches([' ', '\t']).strip_prefix(&name) else {
+        let Some(rest) = setting_value(line, prefix, key) else {
             continue;
         };
-        let rest = rest.trim_start_matches([' ', '\t']);
-        let Some(rest) = rest.strip_prefix('=') else {
-            continue;
-        };
-        let Some(rest) = rest.trim_start_matches([' ', '\t']).strip_prefix('"') else {
+        let Some(rest) = rest.strip_prefix('"') else {
             continue;
         };
         let Some(end) = rest.find('"') else {
@@ -236,6 +366,19 @@ fn first_string_setting(text: &str, prefix: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The anix version: ANIX_VERSION, else /etc/abora/VERSION, else "unknown".
+fn anix_version() -> String {
+    if let Ok(version) = env::var("ANIX_VERSION") {
+        if !version.is_empty() {
+            return version;
+        }
+    }
+    match fs::read_to_string("/etc/abora/VERSION") {
+        Ok(text) => text.chars().filter(|c| !c.is_whitespace()).collect(),
+        Err(_) => "unknown".into(),
+    }
 }
 
 /// Whether the text says `with pkgs;` anywhere (with any spacing).
@@ -272,40 +415,6 @@ fn has_word(text: &str, word: &str) -> bool {
         let after = text[at + word.len()..].chars().next();
         !before.is_some_and(is_word_char) && !after.is_some_and(is_word_char)
     })
-}
-
-fn find_in_path(program: &str) -> Option<PathBuf> {
-    let path = env::var_os("PATH")?;
-    env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file())
-}
-
-/// The effective user id, read from /proc so no unsafe code is needed.
-fn effective_uid() -> Option<u32> {
-    let status = fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find(|line| line.starts_with("Uid:"))?;
-    line.split_whitespace().nth(2)?.parse().ok()
-}
-
-/// Changing the config needs root. Like anix.sh's run_as_root: ANIX_NO_SUDO
-/// (tests) runs as the current user; otherwise re-run this same command
-/// through sudo, once, before the first change.
-pub fn need_root() {
-    if is_yes(env::var("ANIX_NO_SUDO").ok()) || effective_uid() == Some(0) {
-        return;
-    }
-    if find_in_path("sudo").is_none() {
-        ui::error("This command needs root privileges.");
-        exit(1);
-    }
-    let exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("anix"));
-    let error = Command::new("sudo")
-        .arg(exe)
-        .args(env::args_os().skip(1))
-        .exec();
-    ui::error(&format!("Could not run sudo: {error}"));
-    exit(1);
 }
 
 fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
