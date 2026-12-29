@@ -24,8 +24,7 @@
 
 #![forbid(unsafe_code)]
 
-mod list;
-mod options;
+use anix_edit::{list, options};
 
 use std::fs;
 use std::io::Write;

@@ -7,6 +7,7 @@ of versions.
 
 | Crate | Command | What it does | Status |
 |---|---|---|---|
+| `anix` | `anix` | anix for Abora 5. `set`, `enable`, `disable` and `package add`/`remove` are ported, with the same checks, prompts and messages, and edits through `anix-edit`. Every other command is handed to the Shell `anix` named by `ABORA_ANIX_SHELL` | In progress; identical to the Shell `anix` on thousands of random commands |
 | `abt` | `abora-abt` | ABT, the Abora Transaction engine: every system change runs as PLAN → VALIDATE → SNAPSHOT → APPLY → VERIFY, and rolls back on failure | Ported from Python; passes the same tests, same output |
 | `anix-edit` | `abora-anix-edit` | Edits `anix.nix` by reading it the way Nix does, instead of with `sed`: adds and removes packages, reads and writes settings (any text is escaped for Nix) | New; replaces the sed edits in `anix package` and `anix set` |
 | `abora-core` | (library) | Code shared by every tool. Today it's the terminal UI | New |
@@ -14,7 +15,7 @@ of versions.
 | `abora-plan-tool` | `abora-plan-tool` | Shape validation for ANIX Plan JSON | Moved from Abora-OS `tools/` |
 | `update-core` | `abora-update-core` | The decisions behind `abora update`: which release to install, and blocking accidental downgrades | Ported from Vanta; identical on ~18,000 generated inputs |
 
-Coming in Abora 5: `anix`, the rest of the updater and `abora-recovery`. The installer has its
+Coming in Abora 5: the rest of `anix`, the rest of the updater and `abora-recovery`. The installer has its
 own repo, [abora-installer](https://github.com/AboraOS/abora-installer), because it
 runs on the install media and gets its own updates.
 
@@ -63,6 +64,24 @@ python3 tests/parity/anix_option_check.py target/debug/abora-anix-edit 500
 The second one sets random settings to hostile values (quotes, `${`, line breaks,
 sed characters, non-ASCII text) and checks that Nix reads back exactly that value
 and that nothing else changed.
+
+The Rust `anix` runs side by side with the Shell `anix.sh` it replaces. Each case
+is a sandbox (maybe an `anix.nix`, changed at random; maybe the installer's
+`abora-local.nix`; a wallpaper folder or none) and one to four random commands with
+good and bad values for every setting, feature and package name. Both must give the
+same exit code and exactly the same output, and end with the same `anix.nix`
+(ignoring comments and spacing):
+
+```sh
+nix build .#abora-anix -o anix-result
+python3 tests/parity/anix_shell_parity.py anix-result/bin/anix ../Abora-OS/scripts/core/anix.sh 500
+```
+
+Two differences are on purpose. The Rust `anix` checks a command before changing
+anything, so a refused command leaves `anix.nix` exactly as it was (the Shell one
+creates the file, or repairs its header, first). And it reads `anix.nix` the way
+Nix does, so it can edit files the Shell one refuses: lists over several lines, or
+`anix.packages` holding comments.
 
 ## Code style
 

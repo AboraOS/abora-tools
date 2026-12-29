@@ -1,0 +1,11 @@
+Usage:
+  anix package add <pkg>          declare it in anix.nix (arrives with anix apply)
+  anix package remove <pkg>       take it out of anix.nix
+  anix package install <pkg>...   install it now, no config edit or rebuild
+                                  (also github:owner/repo for a program that lives in a GitHub flake)
+  anix package uninstall <pkg>... remove a package installed that way
+  anix package list               show declared and installed packages
+  anix package search <word>...   search the system's nixpkgs
+  anix package upgrade [<pkg>...] upgrade installed packages (all by default)
+  anix package try <pkg> [-- cmd] open a shell with it, install nothing
+  anix package keep <pkg>         move an installed package into anix.nix

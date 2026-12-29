@@ -1,0 +1,15 @@
+[package]
+name = "anix"
+description = "anix, the simple layer on top of NixOS: the Rust version for Abora 5"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "anix"
+path = "src/main.rs"
+
+[dependencies]
+abora-core = { path = "../abora-core" }
+anix-edit = { path = "../anix-edit" }

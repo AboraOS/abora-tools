@@ -53,6 +53,13 @@
           crate = "anix-edit";
           description = "Safe edits to anix.nix: add and remove packages without touching anything else";
         };
+        # Its binary is `anix`, like the Shell anix it is replacing, so it stays
+        # out of `default` until it takes over: never two `anix` commands.
+        abora-anix = tool pkgs {
+          pname = "abora-anix";
+          crate = "anix";
+          description = "anix for Abora 5: set, enable, disable and package add/remove, other commands handed to the Shell anix";
+        };
         default = pkgs.symlinkJoin {
           name = "abora-tools";
           paths = [ abora-abt abora-anix-edit abora-grab abora-plan-tool abora-update-core ];

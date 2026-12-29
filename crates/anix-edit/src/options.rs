@@ -255,8 +255,17 @@ pub fn set(text: &str, key: &str, value: &Value) -> Result<Outcome, EditError> {
             if text[found.value_start..found.value_end].trim() == literal {
                 return Ok(Outcome::AlreadyThere);
             }
+            // Keep the spacing after "=" as it was (anix.x = "a" or anix.x="a").
+            let old_value = &text[found.value_start..found.value_end];
+            let spacing: String = old_value
+                .chars()
+                .take_while(|c| c.is_whitespace())
+                .collect();
             let mut result = text.to_string();
-            result.replace_range(found.value_start..found.value_end, &format!(" {literal}"));
+            result.replace_range(
+                found.value_start..found.value_end,
+                &format!("{spacing}{literal}"),
+            );
             Ok(Outcome::Changed(result))
         }
         None => insert_before_last_brace(text, &format!("  anix.{key} = {literal};\n")),

@@ -56,6 +56,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "anix"
+version = "5.0.0-alpha"
+dependencies = [
+ "abora-core",
+ "anix-edit",
+]
+
+[[package]]
 name = "anix-edit"
 version = "5.0.0-alpha"
 
