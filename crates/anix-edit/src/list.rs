@@ -72,39 +72,39 @@ pub fn check_name(name: &str) -> Result<(), EditError> {
     Ok(())
 }
 
-fn is_name_char(byte: u8) -> bool {
+pub(crate) fn is_name_char(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' || byte == b'\'' || byte == b'.'
 }
 
 /// Reads through a file, skipping comments and strings the way Nix does.
-struct Scanner<'a> {
-    text: &'a [u8],
-    pos: usize,
+pub(crate) struct Scanner<'a> {
+    pub(crate) text: &'a [u8],
+    pub(crate) pos: usize,
 }
 
 impl<'a> Scanner<'a> {
-    fn new(text: &'a str) -> Scanner<'a> {
+    pub(crate) fn new(text: &'a str) -> Scanner<'a> {
         Scanner {
             text: text.as_bytes(),
             pos: 0,
         }
     }
 
-    fn peek(&self) -> Option<u8> {
+    pub(crate) fn peek(&self) -> Option<u8> {
         self.text.get(self.pos).copied()
     }
 
-    fn starts_with(&self, s: &str) -> bool {
+    pub(crate) fn starts_with(&self, s: &str) -> bool {
         self.text[self.pos..].starts_with(s.as_bytes())
     }
 
-    fn unclosed(what: &str) -> EditError {
+    pub(crate) fn unclosed(what: &str) -> EditError {
         EditError::NotUnderstood(format!("unclosed {what}"))
     }
 
     /// Skip a comment or string starting here, if there is one. Returns whether
     /// anything was skipped.
-    fn skip_comment_or_string(&mut self) -> Result<bool, EditError> {
+    pub(crate) fn skip_comment_or_string(&mut self) -> Result<bool, EditError> {
         if self.peek() == Some(b'#') {
             while let Some(byte) = self.peek() {
                 if byte == b'\n' {
@@ -161,7 +161,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// Skip whitespace and comments.
-    fn skip_trivia(&mut self) -> Result<(), EditError> {
+    pub(crate) fn skip_trivia(&mut self) -> Result<(), EditError> {
         loop {
             match self.peek() {
                 Some(byte) if byte.is_ascii_whitespace() => self.pos += 1,
@@ -174,7 +174,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// Read a name like `anix.packages` or `firefox` starting here.
-    fn read_name(&mut self) -> String {
+    pub(crate) fn read_name(&mut self) -> String {
         let start = self.pos;
         while self.peek().is_some_and(is_name_char) {
             self.pos += 1;
@@ -183,7 +183,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// Skip one balanced ( ), [ ] or { } group starting here.
-    fn skip_group(&mut self) -> Result<(), EditError> {
+    pub(crate) fn skip_group(&mut self) -> Result<(), EditError> {
         let mut depth = 0;
         loop {
             if self.skip_comment_or_string()? {

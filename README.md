@@ -8,7 +8,7 @@ of versions.
 | Crate | Command | What it does | Status |
 |---|---|---|---|
 | `abt` | `abora-abt` | ABT, the Abora Transaction engine: every system change runs as PLAN → VALIDATE → SNAPSHOT → APPLY → VERIFY, and rolls back on failure | Ported from Python; passes the same tests, same output |
-| `anix-edit` | `abora-anix-edit` | Adds and removes packages in `anix.nix` by reading the list the way Nix does, instead of with `sed` | New; replaces the sed edits in `anix package add/remove` |
+| `anix-edit` | `abora-anix-edit` | Edits `anix.nix` by reading it the way Nix does, instead of with `sed`: adds and removes packages, reads and writes settings (any text is escaped for Nix) | New; replaces the sed edits in `anix package` and `anix set` |
 | `abora-core` | (library) | Code shared by every tool. Today it's the terminal UI | New |
 | `abora-grab` | `grab` | Install apps from Nixpkgs or Flathub | Moved from Abora-OS `tools/` |
 | `abora-plan-tool` | `abora-plan-tool` | Shape validation for ANIX Plan JSON | Moved from Abora-OS `tools/` |
@@ -57,7 +57,12 @@ and nothing else changed. The old `sed` edits run on the same files for comparis
 
 ```sh
 python3 tests/parity/anix_edit_check.py target/debug/abora-anix-edit 700
+python3 tests/parity/anix_option_check.py target/debug/abora-anix-edit 500
 ```
+
+The second one sets random settings to hostile values (quotes, `${`, line breaks,
+sed characters, non-ASCII text) and checks that Nix reads back exactly that value
+and that nothing else changed.
 
 ## Code style
 

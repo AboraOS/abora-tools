@@ -1,22 +1,31 @@
-//! abora-anix-edit: safe edits to anix.nix for `anix package add/remove/list`.
+//! abora-anix-edit: safe edits to anix.nix, for `anix package` and `anix set`.
 //!
 //!   abora-anix-edit package add    <anix.nix> <name>
 //!   abora-anix-edit package remove <anix.nix> <name>
 //!   abora-anix-edit package list   <anix.nix>
+//!   abora-anix-edit option get <anix.nix> <key>
+//!   abora-anix-edit option set <anix.nix> <key> <string|bool|int> <value>
+//!
+//! Keys are written without the `anix.` prefix: `hostname`, `gaming.steam`.
+//! A string value may hold any text; it is escaped for Nix.
 //!
 //! Exit status:
-//!   0  the file was changed (add/remove), or the list was printed
-//!   3  nothing to do: already in the list (add) or not in it (remove)
-//!   2  refused: a bad package name, or anix.nix is shaped in a way this tool
+//!   0  the file was changed, or the list or value was printed
+//!   3  nothing to do: already in the list or already set to that value (add,
+//!      set), not in the list (remove), or not set (get)
+//!   4  get: the setting isn't a plain string, bool or number (its Nix source
+//!      goes to stderr)
+//!   2  refused: a bad name or value, or anix.nix is shaped in a way this tool
 //!      doesn't understand. The file is left exactly as it was.
 //!  64  usage error
 //!
 //! Messages for people are printed by the anix command that calls this; this
-//! prints only errors (to stderr) and the list.
+//! prints only errors (to stderr), the list and values.
 
 #![forbid(unsafe_code)]
 
 mod list;
+mod options;
 
 use std::fs;
 use std::io::Write;
@@ -26,7 +35,9 @@ use std::process::exit;
 use list::Outcome;
 
 const USAGE: &str = "Usage: abora-anix-edit package <add|remove> <anix.nix> <name>
-       abora-anix-edit package list <anix.nix>";
+       abora-anix-edit package list <anix.nix>
+       abora-anix-edit option get <anix.nix> <key>
+       abora-anix-edit option set <anix.nix> <key> <string|bool|int> <value>";
 
 fn usage_error() -> ! {
     eprintln!("{USAGE}");
@@ -96,6 +107,37 @@ fn main() {
                 list::remove(&text, name)
             };
             match outcome {
+                Ok(Outcome::Changed(new_text)) => {
+                    if let Err(error) = write_atomically(Path::new(path), &new_text) {
+                        refuse(&format!("Can't write {path}: {error}"));
+                    }
+                }
+                Ok(Outcome::AlreadyThere) | Ok(Outcome::NotThere) => exit(3),
+                Err(error) => refuse(&error.to_string()),
+            }
+        }
+        ["option", "get", path, key] => {
+            let text = read(path);
+            match options::get(&text, key) {
+                Ok(Some(raw)) => match options::decode(&raw) {
+                    Some(options::Value::Str(value)) => println!("{value}"),
+                    Some(other) => println!("{}", other.to_nix()),
+                    None => {
+                        eprintln!("anix.{key} isn't a plain value: {raw}");
+                        exit(4);
+                    }
+                },
+                Ok(None) => exit(3),
+                Err(error) => refuse(&error.to_string()),
+            }
+        }
+        ["option", "set", path, key, kind, value] => {
+            let value = match options::Value::parse(kind, value) {
+                Ok(value) => value,
+                Err(error) => refuse(&error.to_string()),
+            };
+            let text = read(path);
+            match options::set(&text, key, &value) {
                 Ok(Outcome::Changed(new_text)) => {
                     if let Err(error) = write_atomically(Path::new(path), &new_text) {
                         refuse(&format!("Can't write {path}: {error}"));

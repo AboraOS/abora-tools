@@ -119,6 +119,7 @@ jobs:
           set -euxo pipefail
           export PATH="$HOME/.nix-profile/bin:$PATH"
           python3 tests/parity/anix_edit_check.py result/bin/abora-anix-edit 700
+          python3 tests/parity/anix_option_check.py result/bin/abora-anix-edit 500
 
       # The Vanta updater core this replaces, built from the main repo, against the
       # Rust one on thousands of generated inputs. x86_64 only: the main repo
