@@ -48,9 +48,14 @@
           crate = "update-core";
           description = "The decisions behind abora update: which release, and downgrade protection";
         };
+        abora-anix-edit = tool pkgs {
+          pname = "abora-anix-edit";
+          crate = "anix-edit";
+          description = "Safe edits to anix.nix: add and remove packages without touching anything else";
+        };
         default = pkgs.symlinkJoin {
           name = "abora-tools";
-          paths = [ abora-abt abora-grab abora-plan-tool abora-update-core ];
+          paths = [ abora-abt abora-anix-edit abora-grab abora-plan-tool abora-update-core ];
         };
       });
     };

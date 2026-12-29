@@ -56,6 +56,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "anix-edit"
+version = "5.0.0-alpha"
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

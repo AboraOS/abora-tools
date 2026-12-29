@@ -109,6 +109,17 @@ jobs:
           nix build --print-build-logs .#default
           ls -l result/bin
 
+      # anix package add/remove on generated anix.nix files, checked against what
+      # nix-instantiate reads from each result.
+      - name: anix.nix edits checked by Nix
+        env:
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/.nix-profile/bin:$PATH"
+          python3 tests/parity/anix_edit_check.py result/bin/abora-anix-edit 700
+
       # The Vanta updater core this replaces, built from the main repo, against the
       # Rust one on thousands of generated inputs. x86_64 only: the main repo
       # builds Vanta for x86_64 alone, and these are decisions, not machine code.

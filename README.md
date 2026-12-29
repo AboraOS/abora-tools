@@ -8,6 +8,7 @@ of versions.
 | Crate | Command | What it does | Status |
 |---|---|---|---|
 | `abt` | `abora-abt` | ABT, the Abora Transaction engine: every system change runs as PLAN → VALIDATE → SNAPSHOT → APPLY → VERIFY, and rolls back on failure | Ported from Python; passes the same tests, same output |
+| `anix-edit` | `abora-anix-edit` | Adds and removes packages in `anix.nix` by reading the list the way Nix does, instead of with `sed` | New; replaces the sed edits in `anix package add/remove` |
 | `abora-core` | (library) | Code shared by every tool. Today it's the terminal UI | New |
 | `abora-grab` | `grab` | Install apps from Nixpkgs or Flathub | Moved from Abora-OS `tools/` |
 | `abora-plan-tool` | `abora-plan-tool` | Shape validation for ANIX Plan JSON | Moved from Abora-OS `tools/` |
@@ -47,6 +48,15 @@ flags) and must print the same output, errors and exit status:
 ```sh
 nix build -o vanta-update github:AboraOS/Abora-OS/edge#abora-update
 python3 tests/parity/update_core_diff.py target/debug/abora-update-core vanta-update/bin/abora-update-core 5000
+```
+
+`anix-edit` is checked against Nix itself: generated `anix.nix` files (lists on
+one line or several, comments, other package lists, dotted names) are edited, then
+`nix-instantiate` evaluates each result to confirm the package list is exactly right
+and nothing else changed. The old `sed` edits run on the same files for comparison:
+
+```sh
+python3 tests/parity/anix_edit_check.py target/debug/abora-anix-edit 700
 ```
 
 ## Code style
