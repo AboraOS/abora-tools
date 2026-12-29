@@ -43,9 +43,14 @@
           crate = "abora-plan-tool";
           description = "Shape validation for ANIX Plan JSON";
         };
+        abora-update-core = tool pkgs {
+          pname = "abora-update-core";
+          crate = "update-core";
+          description = "The decisions behind abora update: which release, and downgrade protection";
+        };
         default = pkgs.symlinkJoin {
           name = "abora-tools";
-          paths = [ abora-abt abora-grab abora-plan-tool ];
+          paths = [ abora-abt abora-grab abora-plan-tool abora-update-core ];
         };
       });
     };

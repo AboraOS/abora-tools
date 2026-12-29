@@ -11,8 +11,9 @@ of versions.
 | `abora-core` | (library) | Code shared by every tool. Today it's the terminal UI | New |
 | `abora-grab` | `grab` | Install apps from Nixpkgs or Flathub | Moved from Abora-OS `tools/` |
 | `abora-plan-tool` | `abora-plan-tool` | Shape validation for ANIX Plan JSON | Moved from Abora-OS `tools/` |
+| `update-core` | `abora-update-core` | The decisions behind `abora update`: which release to install, and blocking accidental downgrades | Ported from Vanta; identical on ~18,000 generated inputs |
 
-Coming in Abora 5: `anix`, the updater and `abora-recovery`. The installer has its
+Coming in Abora 5: `anix`, the rest of the updater and `abora-recovery`. The installer has its
 own repo, [abora-installer](https://github.com/AboraOS/abora-installer), because it
 runs on the install media and gets its own updates.
 
@@ -37,6 +38,15 @@ python3 tests/parity/abt_parity.py python3 ../Abora-OS/scripts/safety/abora-abt.
 
 # Transactions begun by one version and finished by the other, odd file names, bad requests
 python3 tests/parity/abt_cross.py target/debug/abora-abt ../Abora-OS/scripts/safety/abora-abt.py
+```
+
+For the updater core, the Vanta original and the Rust port run side by side on the
+same generated arguments (odd versions, huge numbers, non-ASCII tags, malformed
+flags) and must print the same output, errors and exit status:
+
+```sh
+nix build -o vanta-update github:AboraOS/Abora-OS/edge#abora-update
+python3 tests/parity/update_core_diff.py target/debug/abora-update-core vanta-update/bin/abora-update-core 5000
 ```
 
 ## Code style

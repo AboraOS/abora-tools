@@ -108,3 +108,16 @@ jobs:
           export PATH="$HOME/.nix-profile/bin:$PATH"
           nix build --print-build-logs .#default
           ls -l result/bin
+
+      # The Vanta updater core this replaces, built from the main repo, against the
+      # Rust one on thousands of generated inputs.
+      - name: Updater core parity (Rust vs Vanta)
+        env:
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/.nix-profile/bin:$PATH"
+          nix build --print-build-logs -o vanta-update github:AboraOS/Abora-OS/edge#abora-update
+          python3 tests/parity/update_core_diff.py result/bin/abora-update-core vanta-update/bin/abora-update-core 5000

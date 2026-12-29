@@ -1,0 +1,13 @@
+[package]
+name = "update-core"
+description = "The decisions behind `abora update`: which release to update to, and whether it would be a downgrade"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "abora-update-core"
+path = "src/main.rs"
+
+[dependencies]
