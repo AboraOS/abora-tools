@@ -110,8 +110,10 @@ jobs:
           ls -l result/bin
 
       # The Vanta updater core this replaces, built from the main repo, against the
-      # Rust one on thousands of generated inputs.
+      # Rust one on thousands of generated inputs. x86_64 only: the main repo
+      # builds Vanta for x86_64 alone, and these are decisions, not machine code.
       - name: Updater core parity (Rust vs Vanta)
+        if: matrix.arch == 'x86_64'
         env:
           NIX_CONFIG: |
             experimental-features = nix-command flakes
