@@ -58,7 +58,7 @@
         abora-anix = tool pkgs {
           pname = "abora-anix";
           crate = "anix";
-          description = "anix for Abora 5: most commands ported, the rest handed to the Shell anix";
+          description = "anix for Abora 5, in Rust (hands only unknown commands to the Shell anix)";
         };
         default = pkgs.symlinkJoin {
           name = "abora-tools";

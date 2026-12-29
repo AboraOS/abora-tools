@@ -7,7 +7,7 @@ of versions.
 
 | Crate | Command | What it does | Status |
 |---|---|---|---|
-| `anix` | `anix` | anix for Abora 5. Ported: `show`, `status`, `version`, `wallpapers`, `profiles`, `generations`, `init`, `edit`, `set`, `enable`, `disable`, every `package` command, `apply`, `test`, `boot`, `diff`, `switch`, `rollback`, `save`, `config`, `gc`, `help`, `learn`, `quickstart`, `docs`, `service`, `history`, `undo`, `nixos`, `doctor`, and plans and languages (`run`, `apply-plan`, `validate-plan`, `diff-plan`, `language`). Same checks, prompts and output; `anix.nix` edits go through `anix-edit`. The rest (the terminal GUI) is handed to the Shell `anix` named by `ABORA_ANIX_SHELL` | In progress; identical to the Shell `anix` on thousands of random commands, and passes its test suites |
+| `anix` | `anix` | anix for Abora 5. Ported: `show`, `status`, `version`, `wallpapers`, `profiles`, `generations`, `init`, `edit`, `set`, `enable`, `disable`, every `package` command, `apply`, `test`, `boot`, `diff`, `switch`, `rollback`, `save`, `config`, `gc`, `help`, `learn`, `quickstart`, `docs`, `service`, `history`, `undo`, `nixos`, `doctor`, plans and languages (`run`, `apply-plan`, `validate-plan`, `diff-plan`, `language`), and the terminal menus (`--gui`). Same checks, prompts and output; `anix.nix` edits go through `anix-edit`. Only commands `anix` doesn't know are still handed to the Shell `anix` named by `ABORA_ANIX_SHELL`, which passes them on to Abora OS's own `abora.sh` | In progress; identical to the Shell `anix` on thousands of random commands, and passes its test suites |
 | `abt` | `abora-abt` | ABT, the Abora Transaction engine: every system change runs as PLAN → VALIDATE → SNAPSHOT → APPLY → VERIFY, and rolls back on failure | Ported from Python; passes the same tests, same output |
 | `anix-edit` | `abora-anix-edit` | Edits `anix.nix` by reading it the way Nix does, instead of with `sed`: adds and removes packages, reads and writes settings (any text is escaped for Nix) | New; replaces the sed edits in `anix package` and `anix set` |
 | `abora-core` | (library) | Code shared by every tool. Today it's the terminal UI | New |
@@ -105,7 +105,15 @@ Nix does, so it can edit files the Shell one refuses: lists over several lines, 
 `anix.packages` holding comments, and replace a computed value like
 `lib.mkDefault "UTC"`. When a setting is missing its `;` (which `nixos-rebuild`
 would reject anyway), it refuses every edit and names the line, where the Shell
-one still edited the other lines. `anix package list` and `status` don't count an old-style
+one still edited the other lines.
+
+In the terminal menus, each action runs like the command it stands for, and
+stops where that command stops. The Shell menus ran each action with `set -e`
+switched off (Bash does that inside `( ... ) || true`), so after a failed step
+they carried on, and could print "Rollback complete." after a failed rollback.
+The Profiles menu also shows its list of profiles and its prompt; the Shell one
+captured them along with the answer, so they never showed and the profile name
+came out wrong. `anix package list` and `status` don't count an old-style
 `nix profile` entry with no name as a package called `null`, and `anix profiles`
 reads the names Nix lists correctly (the Shell one glued them into one word).
 

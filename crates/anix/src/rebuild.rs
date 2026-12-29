@@ -355,6 +355,17 @@ pub fn test(config: &Config, args: &[String]) {
     ui::blank();
 }
 
+/// Build a profile without activating it (the terminal menu's "Build profile").
+pub fn build(config: &Config, args: &[String]) {
+    let (family, profile) = family_and_profile(config, args);
+    let target = profile_target(config, &family, &profile);
+    ui::banner("ANIX Build", &format!("{family}/{profile}"));
+    rebuild_or_exit(config, "build", &target);
+    ui::blank();
+    ui::success(&format!("Build finished for {profile}."));
+    ui::blank();
+}
+
 /// `anix boot [nix] [profile]`: make it the next boot, without switching now.
 pub fn boot(config: &Config, args: &[String]) {
     let (family, profile) = family_and_profile(config, args);
@@ -609,7 +620,7 @@ pub fn generations(config: &Config) {
 }
 
 /// The nixosConfigurations in the config's flake.nix.
-fn profile_names(config: &Config) -> Vec<String> {
+pub fn profile_names(config: &Config) -> Vec<String> {
     let flake_file = config.dir.join("flake.nix");
     if have("nix") && flake_file.is_file() {
         let mut command = std::process::Command::new("nix");

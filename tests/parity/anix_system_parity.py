@@ -18,7 +18,8 @@ quickstart, service (fake systemctl, made-up unit names), history/undo
 diff-plan, language: JSON, .anix and YAML plans, a fake adapter, broken
 manifests; abora-plan-tool is taken from $ABORA_PLAN_TOOL, or from beside
 the Rust anix), nixos (an Abora flake, a stable-release file, a failing
-or working `nix flake update`) and doctor.
+or working `nix flake update`), doctor, and the terminal menus (`--gui`,
+with typed answers).
 
 After every command both must agree on the exit code, stdout and stderr
 (sandbox paths and random temp names replaced by placeholders). At the end
@@ -123,7 +124,9 @@ SECRET_LINES = ["  # password = \"hunter2\";", "  services.x.apiKey = 1;", "  to
 
 def random_command(rng: random.Random) -> list[str]:
     profiles = ["abora", "gaming", "minimal", "bad name", "--now", ""]
-    choice = rng.randrange(31)
+    choice = rng.randrange(34)
+    if choice >= 31:
+        return [rng.choice(["--gui", "gui"]), "<stdin>" + random_menu_input(rng)]
     if choice >= 26:
         return random_plan_command(rng)
     if choice in (23, 24):
@@ -218,6 +221,71 @@ ADAPTER = """#!/usr/bin/env bash
 printf '%s' "$(cat "$FAKE_DIR/adapter-output")"
 [[ ! -e "$FAKE_DIR/adapter-fails" ]]
 """
+
+
+def random_menu_input(rng: random.Random, can_push: bool = True, has_anix_file: bool = True) -> str:
+    """Typed answers for `anix --gui`. Never "Profiles > List" or the profile
+    pickers (3-7): with a flake.nix those make the Shell anix run real Nix.
+
+    Without a Git remote to push to, no snapshot saves (Snapshots > Save,
+    Maintenance > Apply): the Shell menu runs each action with `set -e` off,
+    so a failed push doesn't stop it there, where the Rust one stops like the
+    command does. Without an anix.nix, no values that are refused: the Shell
+    creates the file before refusing, the Rust one doesn't."""
+    bad = ["bad host", "nope"] if has_anix_file else []
+    bad_package = ["bad..name"] if has_anix_file else []
+    keys = []
+    for _ in range(rng.randint(1, 4)):
+        top = rng.choice(["1", "2", "3", "4", "5", "6", "7", "8", "9", "x", ""])
+        keys.append(top)
+        if top == "" or top not in "2345678":
+            if top == "1":
+                keys.append("")
+            if top == "":
+                break
+            continue
+        for _ in range(rng.randint(0, 2)):
+            if top == "2":
+                pick = rng.choice(["1", "2", "3", "6", "8", "9", "2"])
+                keys.append(pick)
+                if pick != "9":
+                    good = {"2": "newhost", "3": "Europe/Paris", "6": "plasma", "8": "zsh"}.get(pick, "")
+                    keys.append(rng.choice(["newhost", "", "Europe/Paris", "plasma", "zsh"] + bad
+                                           if has_anix_file else [good, ""]) if pick != "1" else "")
+                    if keys[-1] != "" or pick == "1":
+                        keys.append("")
+            elif top == "3":
+                pick = rng.choice(["1", "3", "6", "10", "11"])
+                keys.append(pick)
+                if pick != "11":
+                    keys.append(rng.choice(["on", "off", "maybe", "y"]))
+                    if keys[-1] != "maybe":
+                        keys.append("")
+            elif top == "4":
+                # Not Rollback (8): when it fails, the Shell menu (set -e off)
+                # still says "Rollback complete."; the CLI test covers it.
+                keys += [rng.choice(["2", "9"]), ""]
+            elif top == "5":
+                pick = rng.choice(["1", "2", "3", "4"] if can_push else ["1", "3", "4"])
+                keys.append(pick)
+                if pick == "2":
+                    keys.append(rng.choice(["", "menu snapshot"]))
+                keys.append("")
+            elif top == "6":
+                pick = rng.choice(["1", "3", "4", "2", "5"])
+                keys.append(pick)
+                if pick != "1":
+                    keys.append(rng.choice(["hello", "", "firefox"] + bad_package))
+                keys.append("")
+            elif top == "7":
+                keys += [rng.choice(["1", "2", "3", "4", "5"] if can_push else ["1", "2", "3", "5"]), ""]
+            elif top == "8":
+                keys += [rng.choice(["1", "2", "4", "7"]), ""]
+        keys.append(rng.choice(["0", "0", ""]))
+    if rng.random() < 0.8:
+        keys.append("0")
+    text = "\n".join(keys) + "\n"
+    return text if rng.random() < 0.9 else text.rstrip("\n")
 
 
 def random_plan_command(rng: random.Random) -> list[str]:
@@ -368,6 +436,13 @@ def make_sandbox(root: Path, rng: random.Random) -> None:
                         "--allow-empty"], check=True, env=env)
         if rng.random() < 0.5:
             (etc / "extra.nix").write_text("{ }\n")
+        if rng.random() < 0.5:
+            remote = root / "remote.git"
+            subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True, env=env)
+            # Relative, so each side's copy pushes to its own copy of the remote.
+            subprocess.run(["git", "-C", str(etc), "remote", "add", "origin", "../remote.git"], check=True, env=env)
+            subprocess.run(["git", "-C", str(etc), "push", "-q", "-u", "origin", "HEAD"], check=True, env=env,
+                           capture_output=True)
     profiles = root / "profiles"
     profiles.mkdir()
     for number in rng.sample([1, 2, 3, 10, 11], rng.randint(0, 4)):
@@ -442,7 +517,11 @@ def normalize(text: str, root: Path) -> str:
 
 
 def run(program: list[str], args: list[str], env: dict[str, str], root: Path) -> tuple[int, str, str]:
-    done = subprocess.run(program + args, env=env, stdin=subprocess.DEVNULL,
+    typed = None
+    if args and args[-1].startswith("<stdin>"):
+        typed = args[-1][len("<stdin>"):]
+        args = args[:-1]
+    done = subprocess.run(program + args, env=env, input=typed if typed is not None else "",
                           capture_output=True, text=True, timeout=120)
     return done.returncode, normalize(done.stdout, root), normalize(done.stderr, root)
 
@@ -493,6 +572,14 @@ def main() -> int:
             if (base / "etc/flake.nix").exists():
                 # doctor would run the machine's real `nix flake show` on it (see above).
                 commands = [["show"] if c[0] == "doctor" else c for c in commands]
+            can_push = (base / "remote.git").exists()
+            has_anix_file = (base / "etc/anix.nix").exists()
+            commands = [[c[0], "<stdin>" + random_menu_input(rng, can_push, has_anix_file)]
+                        if c[0] in ("--gui", "gui") else c for c in commands]
+            if (base / "etc/flake.nix").exists():
+                # The same for the menu's Maintenance > Doctor (7, then 2 or 3).
+                commands = [[c[0], c[1].replace("7\n2\n", "7\n5\n").replace("7\n3\n", "7\n5\n")]
+                            if c[0] in ("--gui", "gui") else c for c in commands]
 
             problems = []
             for args in commands:

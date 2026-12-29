@@ -6,9 +6,10 @@
 //! test, boot, diff, switch, rollback, save, config, gc, help, learn,
 //! quickstart, docs, service, history, undo, nixos, doctor.
 //!
-//! Also plans and languages: run, language, validate-plan, apply-plan, diff-plan.
-//! Still handed to the Shell anix named by ABORA_ANIX_SHELL: the terminal GUI
-//! (--gui), plus Abora OS's own commands, which go on to abora.sh.
+//! Also plans and languages (run, language, validate-plan, apply-plan,
+//! diff-plan) and the terminal menus (--gui).
+//! Still handed to the Shell anix named by ABORA_ANIX_SHELL: Abora OS's own
+//! commands, which it passes on to abora.sh.
 
 #![forbid(unsafe_code)]
 
@@ -19,6 +20,7 @@ mod doctor;
 mod git;
 mod help;
 mod info;
+mod menus;
 mod packages;
 mod plans;
 mod rebuild;
@@ -152,6 +154,8 @@ fn main() {
         "undo" => info::abt("undo", rest),
         "nixos" | "release" => doctor::nixos(&config, rest),
         "doctor" => doctor::doctor(&config, rest, || hand_to_shell(&args)),
+        "--gui" | "gui" => menus::control_center(&config),
+        menus::BUILD_COMMAND => rebuild::build(&config, rest),
         "run" => plans::run(&config, rest),
         "language" | "lang" => plans::language(&config, rest),
         "validate-plan" => plans::validate_plan(rest),

@@ -236,28 +236,30 @@ pub fn quickstart(config: &Config) {
     ui::blank();
 }
 
-/// `anix docs`: where the local documentation is.
-pub fn docs() {
+/// The local guides: ANIX, Packages, Abora tools, Recovery.
+pub fn doc_files() -> [String; 4] {
     let var = |name: &str, fallback: String| env::var(name).unwrap_or(fallback);
     let dir = var("ANIX_DOCS_DIR", "/etc/abora/docs/wiki".into());
+    [
+        var("ANIX_DOC_FILE", format!("{dir}/ANIX-V1.md")),
+        var("ANIX_PACKAGES_DOC_FILE", format!("{dir}/Packages.md")),
+        var("ANIX_ABORA_TOOLS_DOC_FILE", format!("{dir}/Abora-Tools.md")),
+        var("ANIX_RECOVERY_DOC_FILE", format!("{dir}/Recovery.md")),
+    ]
+}
+
+/// `anix docs`: where the local documentation is.
+pub fn docs() {
+    let [anix, packages, tools, recovery] = doc_files();
     ui::banner(
         "ANIX Docs",
         "Local documentation for ANIX and optional companion tools.",
     );
     ui::card_start("Docs");
-    ui::kv("ANIX", &var("ANIX_DOC_FILE", format!("{dir}/ANIX-V1.md")));
-    ui::kv(
-        "Packages",
-        &var("ANIX_PACKAGES_DOC_FILE", format!("{dir}/Packages.md")),
-    );
-    ui::kv(
-        "Abora tools",
-        &var("ANIX_ABORA_TOOLS_DOC_FILE", format!("{dir}/Abora-Tools.md")),
-    );
-    ui::kv(
-        "Recovery",
-        &var("ANIX_RECOVERY_DOC_FILE", format!("{dir}/Recovery.md")),
-    );
+    ui::kv("ANIX", &anix);
+    ui::kv("Packages", &packages);
+    ui::kv("Abora tools", &tools);
+    ui::kv("Recovery", &recovery);
     ui::card_end();
     ui::blank();
     ui::dim_line("Packaged docs can live anywhere; override the paths with ANIX_* env vars.");
