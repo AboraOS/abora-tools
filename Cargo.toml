@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "5.0.0-alpha"
+edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/AboraOS/abora-tools"
+
+[profile.release]
+# Small, self-contained binaries: these run on install media and on broken systems.
+lto = true
+codegen-units = 1
+strip = true

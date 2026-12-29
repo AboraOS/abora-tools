@@ -1,0 +1,55 @@
+# abora-tools
+
+The system tools of [Abora OS](https://github.com/AboraOS/Abora-OS), in Rust. This is
+the Abora 5 home of everything that changes a system or runs as root. The main
+Abora repo pins this one in its `flake.lock`, so a release is always an exact set
+of versions.
+
+| Crate | Command | What it does | Status |
+|---|---|---|---|
+| `abt` | `abora-abt` | ABT, the Abora Transaction engine: every system change runs as PLAN → VALIDATE → SNAPSHOT → APPLY → VERIFY, and rolls back on failure | Ported from Python; passes the same tests, same output |
+| `abora-core` | (library) | Code shared by every tool. Today it's the terminal UI | New |
+| `abora-grab` | `grab` | Install apps from Nixpkgs or Flathub | Moved from Abora-OS `tools/` |
+| `abora-plan-tool` | `abora-plan-tool` | Shape validation for ANIX Plan JSON | Moved from Abora-OS `tools/` |
+
+Coming in Abora 5: `anix`, the updater and `abora-recovery`. The installer has its
+own repo, [abora-installer](https://github.com/AboraOS/abora-installer), because it
+runs on the install media and gets its own updates.
+
+## Building
+
+```sh
+cargo build --workspace            # or: nix build .#default
+cargo test --workspace
+```
+
+Every tool is built and tested on **x86_64 and aarch64** (see `.github/workflows/ci.yml`).
+
+## The porting rule
+
+A piece of Abora moves to Rust only after the old and new code give the same
+results on the same inputs, including hostile ones. For ABT that's checked by:
+
+```sh
+# The Python ABT's own behaviour tests, run against both versions
+python3 tests/parity/abt_parity.py target/debug/abora-abt
+python3 tests/parity/abt_parity.py python3 ../Abora-OS/scripts/safety/abora-abt.py
+
+# Transactions begun by one version and finished by the other, odd file names, bad requests
+python3 tests/parity/abt_cross.py target/debug/abora-abt ../Abora-OS/scripts/safety/abora-abt.py
+```
+
+## Code style
+
+These tools are meant to be easy to read for someone coming from C#:
+
+- Plain loops and `if`s; iterator chains only where they're clearer.
+- No lifetime annotations or heavy generics unless there's no other way.
+- Owned `String`s and `.clone()` where they make the code simpler. These tools
+  wait on `nixos-rebuild`, not on copying text.
+- `#![forbid(unsafe_code)]` in every crate.
+
+## License
+
+GPL-3.0, like Abora OS. (`abora-grab` and `abora-plan-tool` still declare MIT in
+their `Cargo.toml`, as they did in the main repo.)

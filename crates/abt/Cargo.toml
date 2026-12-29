@@ -1,0 +1,21 @@
+[package]
+name = "abt"
+description = "ABT, the Abora Transaction engine: system changes that roll back when they fail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "abora-abt"
+path = "src/main.rs"
+
+[dependencies]
+abora-core = { path = "../abora-core" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+flate2 = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+shlex = "1"
+tar = "0.4"
+walkdir = "2"

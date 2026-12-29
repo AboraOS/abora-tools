@@ -1,0 +1,9 @@
+[package]
+name = "abora-core"
+description = "Shared code for Abora's Rust tools: the terminal UI, and more as tools move here"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

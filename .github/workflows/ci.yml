@@ -1,0 +1,110 @@
+name: CI
+
+# Every tool is built and tested on both architectures Abora supports:
+# x86_64 and aarch64 (ARM boards, and Apple Silicon through Asahi).
+
+permissions:
+  contents: read
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          # These jobs run code from the pull request branch. Checkout otherwise
+          # leaves the job's token in .git/config, where that code could read it.
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          set -euxo pipefail
+          uname -m
+          cargo --version
+          rustc --version
+
+      - name: Formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --all-targets --locked
+
+      - name: Release build
+        run: cargo build --workspace --release --locked
+
+      # The porting rule: the new code gives the same results as the old on the
+      # same inputs, including hostile ones. The Python ABT comes from the main
+      # Abora repo, so both are tested here against the same checks.
+      - name: Fetch the Python ABT it replaces
+        uses: actions/checkout@v6
+        with:
+          repository: AboraOS/Abora-OS
+          ref: edge
+          path: abora-os
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/safety
+            scripts/support
+
+      - name: ABT parity (Rust and Python pass the same behaviour checks)
+        run: |
+          set -euxo pipefail
+          python3 tests/parity/abt_parity.py target/release/abora-abt
+          python3 tests/parity/abt_parity.py python3 abora-os/scripts/safety/abora-abt.py
+
+      - name: ABT cross-version and hostile inputs
+        run: python3 tests/parity/abt_cross.py target/release/abora-abt abora-os/scripts/safety/abora-abt.py
+
+  nix:
+    name: Nix build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Nix (official installer, no FlakeHub)
+        run: |
+          set -euxo pipefail
+          curl -fsSL https://nixos.org/nix/install -o /tmp/install-nix.sh
+          sh /tmp/install-nix.sh --no-daemon
+          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
+
+      # TODO: push to a binary cache (Cachix) once one exists, so installed
+      # systems download these instead of compiling them on `anix update`.
+      - name: Build every package
+        env:
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/.nix-profile/bin:$PATH"
+          nix build --print-build-logs .#default
+          ls -l result/bin
