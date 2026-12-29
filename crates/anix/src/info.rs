@@ -209,3 +209,108 @@ pub fn edit(config: &Config) {
     ui::error(&format!("Could not run {editor}: {error}"));
     exit(1);
 }
+
+/// `anix quickstart`: create anix.nix, offer snapshot history, show the status.
+pub fn quickstart(config: &Config) {
+    ui::banner("ANIX Quickstart", "Prepare the friendly NixOS layer.");
+    config.ensure_anix_file();
+    ui::success(&format!(
+        "ANIX config is present: {}",
+        config.anix_file_text()
+    ));
+    if git::is_repo(config, false) {
+        ui::success(&format!("Snapshot repo is ready: {}", config.dir_text()));
+    } else {
+        ui::warning("Snapshot repo is not initialized.");
+        if crate::commands::confirm("Initialize local snapshot history now?", true) {
+            git::ensure_repo(config);
+            ui::success("Snapshot repo is ready.");
+        }
+    }
+    ui::blank();
+    status(config);
+    let name = &config.flake_config_name;
+    ui::dim_line(&format!(
+        "Next: run 'anix diff nix {name}' or 'anix switch nix {name}'."
+    ));
+    ui::blank();
+}
+
+/// `anix docs`: where the local documentation is.
+pub fn docs() {
+    let var = |name: &str, fallback: String| env::var(name).unwrap_or(fallback);
+    let dir = var("ANIX_DOCS_DIR", "/etc/abora/docs/wiki".into());
+    ui::banner(
+        "ANIX Docs",
+        "Local documentation for ANIX and optional companion tools.",
+    );
+    ui::card_start("Docs");
+    ui::kv("ANIX", &var("ANIX_DOC_FILE", format!("{dir}/ANIX-V1.md")));
+    ui::kv(
+        "Packages",
+        &var("ANIX_PACKAGES_DOC_FILE", format!("{dir}/Packages.md")),
+    );
+    ui::kv(
+        "Abora tools",
+        &var("ANIX_ABORA_TOOLS_DOC_FILE", format!("{dir}/Abora-Tools.md")),
+    );
+    ui::kv(
+        "Recovery",
+        &var("ANIX_RECOVERY_DOC_FILE", format!("{dir}/Recovery.md")),
+    );
+    ui::card_end();
+    ui::blank();
+    ui::dim_line("Packaged docs can live anywhere; override the paths with ANIX_* env vars.");
+    ui::blank();
+}
+
+/// `anix service <action> <unit>`: systemctl, as root.
+pub fn service(args: &[String]) {
+    let action = args
+        .first()
+        .filter(|a| !a.is_empty())
+        .map(String::as_str)
+        .unwrap_or("status");
+    let unit = args.get(1).map(String::as_str).unwrap_or("");
+    if unit.is_empty() {
+        ui::error("Usage: anix service <start|stop|restart|status|enable|disable> <unit>");
+        exit(1);
+    }
+    let mut command = match action {
+        "start" | "stop" | "restart" | "status" => system::as_root("systemctl", &[action, unit]),
+        "enable" | "disable" => system::as_root("systemctl", &[action, "--now", unit]),
+        _ => {
+            ui::error(&format!("Unknown service action: {action}"));
+            exit(1);
+        }
+    };
+    exit(system::run(&mut command));
+}
+
+/// `anix history` and `anix undo`: Abora's transaction engine.
+pub fn abt(action: &str, args: &[String]) {
+    if !system::have("abora-abt") {
+        ui::error("Abora's transaction engine (abora-abt) isn't installed here.");
+        ui::dim_line("Generations are still there: anix generations, anix rollback nix");
+        exit(1);
+    }
+    let mut words: Vec<String> = Vec::new();
+    if action == "undo" {
+        // --keep-edits: a change that failed and was rolled back kept the edits
+        // that broke it; this puts them back to fix, then apply again.
+        if args.len() == 2 && args[0] == "--keep-edits" {
+            words.extend(["restore-edits".to_string(), args[1].clone()]);
+        } else if args.len() == 1 {
+            words.extend(["undo".to_string(), args[0].clone()]);
+        } else {
+            ui::error(
+                "Usage: anix undo <id> | anix undo --keep-edits <id>   (ids from 'anix history')",
+            );
+            exit(1);
+        }
+    } else {
+        words.push(action.to_string());
+        words.extend(args.iter().cloned());
+    }
+    exit(system::run(&mut system::as_root("abora-abt", &words)));
+}

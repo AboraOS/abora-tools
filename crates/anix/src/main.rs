@@ -3,7 +3,8 @@
 //! Ported from scripts/core/anix.sh: show, status, version, wallpapers,
 //! profiles, generations, init, edit, set, enable, disable, package (add,
 //! remove, install, uninstall, list, search, upgrade, try, keep), apply,
-//! test, boot, diff, switch, rollback, save, config, gc.
+//! test, boot, diff, switch, rollback, save, config, gc, help, learn,
+//! quickstart, docs, service, history, undo.
 //!
 //! Every other command is handed to the Shell anix named by ABORA_ANIX_SHELL,
 //! so the rest can move over one command at a time.
@@ -14,6 +15,7 @@ mod checks;
 mod commands;
 mod config;
 mod git;
+mod help;
 mod info;
 mod packages;
 mod rebuild;
@@ -43,7 +45,7 @@ fn hand_to_shell(args: &[String]) -> ! {
 }
 
 /// Whether the Abora OS backend (abora.sh) is here, as anix.sh's abora_backend looks for it.
-fn abora_backend_exists() -> bool {
+pub fn abora_backend_exists() -> bool {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(path) = env::var("ANIX_ABORA_BACKEND") {
         if !path.is_empty() {
@@ -138,6 +140,13 @@ fn main() {
             print!("{}", commands::PACKAGE_USAGE);
             exit(1);
         }
+        "help" | "--help" | "-h" => help::help(&config),
+        "learn" | "cheatsheet" | "commands" => help::learn(),
+        "quickstart" | "start" => info::quickstart(&config),
+        "docs" | "doc" => info::docs(),
+        "service" => info::service(rest),
+        "history" | "transactions" => info::abt("list", rest),
+        "undo" => info::abt("undo", rest),
         "grab" => {
             ui::warning("grab is its own command now, not part of anix: grab <app>");
             exit(1);

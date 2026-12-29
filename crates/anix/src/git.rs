@@ -90,7 +90,7 @@ pub fn snapshot_count(config: &Config) -> String {
     }
 }
 
-fn ensure_repo(config: &Config) {
+pub fn ensure_repo(config: &Config) {
     system::require("git");
     if !config.dir.is_dir() {
         run_or_exit(&mut as_root(

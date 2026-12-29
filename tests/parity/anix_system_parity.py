@@ -11,8 +11,10 @@ Nix prints: an unknown option, an unfree package, a syntax error, a missing
 package, a network failure).
 
 Then 1 to 4 random commands run against two copies of it: show, status,
-version, wallpapers, generations, config, save, init, apply,
-test, boot, diff, switch, rollback and the package commands.
+version, wallpapers, generations, config, save, init, apply, test, boot,
+diff, switch, rollback, the package commands, help, learn, docs,
+quickstart, service (fake systemctl, made-up unit names) and history/undo
+(fake abora-abt).
 
 After every command both must agree on the exit code, stdout and stderr
 (sandbox paths and random temp names replaced by placeholders). At the end
@@ -75,6 +77,18 @@ printf 'nix-env %s\n' "$*" >> "$FAKE_DIR/calls"
 exit 0
 """
 
+FAKE_SYSTEMCTL = r"""#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >> "$FAKE_DIR/calls"
+[[ "${2:-}" == abora-failing-unit* || "${3:-}" == abora-failing-unit* ]] && exit 3
+echo "fake systemctl: ok"
+"""
+
+FAKE_ABT = r"""#!/usr/bin/env bash
+printf 'abora-abt %s\n' "$*" >> "$FAKE_DIR/calls"
+[[ "$1" == undo && "${2:-}" == bad ]] && { echo "abora-abt: no transaction bad" >&2; exit 2; }
+echo "fake abt: $1"
+"""
+
 FAKE_GC = r"""#!/usr/bin/env bash
 printf 'nix-collect-garbage %s\n' "$*" >> "$FAKE_DIR/calls"
 echo "0 store paths deleted"
@@ -104,7 +118,17 @@ SECRET_LINES = ["  # password = \"hunter2\";", "  services.x.apiKey = 1;", "  to
 
 def random_command(rng: random.Random) -> list[str]:
     profiles = ["abora", "gaming", "minimal", "bad name", "--now", ""]
-    choice = rng.randrange(19)
+    choice = rng.randrange(23)
+    if choice == 19:
+        return [rng.choice(["help", "--help", "-h", "learn", "commands", "docs", "doc"])]
+    if choice == 20:
+        return ["quickstart"]
+    if choice == 21:
+        return ["service"] + rng.choice([[], ["status"], ["restart", "abora-test-unit"], ["enable", "abora-test-unit"],
+                                         ["stop", "abora-failing-unit"], ["explode", "abora-test-unit"]])
+    if choice == 22:
+        return rng.choice([["history"], ["transactions", "--json"], ["undo"], ["undo", "t-1"], ["undo", "bad"],
+                           ["undo", "--keep-edits", "t-2"], ["undo", "a", "b"]])
     if choice == 0:
         return [rng.choice(["show", "status", "version", "-v", "wallpapers", "init"])]
     if choice == 1:
@@ -165,6 +189,9 @@ def make_sandbox(root: Path, rng: random.Random) -> None:
     write_fake(bin_dir / "nixos-rebuild", FAKE_REBUILD)
     write_fake(bin_dir / "nix", FAKE_NIX)
     write_fake(bin_dir / "nix-collect-garbage", FAKE_GC)
+    write_fake(bin_dir / "systemctl", FAKE_SYSTEMCTL)
+    if rng.random() < 0.7:
+        write_fake(bin_dir / "abora-abt", FAKE_ABT)
     if rng.random() < 0.7:
         write_fake(bin_dir / "nix-env", FAKE_NIX_ENV)
     if rng.random() < 0.5:
